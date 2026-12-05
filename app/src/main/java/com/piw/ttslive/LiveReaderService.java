@@ -30,8 +30,11 @@ public class LiveReaderService extends Service {
 
     private String currentUsername = "";
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Queue<Job> queue = new ConcurrentLinkedQueue<>();
+    private final Handler handler =
+            new Handler(Looper.getMainLooper());
+
+    private final Queue<Job> queue =
+            new ConcurrentLinkedQueue<>();
 
     private Job currentJob;
 
@@ -80,6 +83,7 @@ public class LiveReaderService extends Service {
 
                     String error = "TTS gagal: " + message;
                     Log.e("PIW_TTS", error);
+
                     sendStatus(error);
                     updateNotification(error);
 
@@ -95,7 +99,11 @@ public class LiveReaderService extends Service {
     }
 
     @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
+    public int onStartCommand(
+            Intent intent,
+            int flags,
+            int startId
+    ) {
         if (intent == null) return START_NOT_STICKY;
 
         String action = intent.getAction();
@@ -107,7 +115,9 @@ public class LiveReaderService extends Service {
             return START_NOT_STICKY;
         }
 
-        if (ACTION_START.equals(action) || ACTION_PREVIEW.equals(action)) {
+        if (ACTION_START.equals(action)
+                || ACTION_PREVIEW.equals(action)) {
+
             startForeground(
                     NOTIFICATION_ID,
                     notification("PIW TTS sedang berjalan")
@@ -115,7 +125,8 @@ public class LiveReaderService extends Service {
         }
 
         if (ACTION_START.equals(action)) {
-            String username = intent.getStringExtra("username");
+            String username =
+                    intent.getStringExtra("username");
 
             if (username == null || username.trim().isEmpty()) {
                 sendStatus("Username TikTok belum diisi");
@@ -132,7 +143,10 @@ public class LiveReaderService extends Service {
             String text = intent.getStringExtra("text");
 
             if (text != null && !text.trim().isEmpty()) {
-                enqueue(text, key == null ? "comment" : key);
+                enqueue(
+                        text,
+                        key == null ? "comment" : key
+                );
             } else {
                 sendStatus("Teks preview kosong");
             }
@@ -143,7 +157,9 @@ public class LiveReaderService extends Service {
 
     private void connect(String username) {
         if (username.equalsIgnoreCase(currentUsername)
-                && liveClient != null) return;
+                && liveClient != null) {
+            return;
+        }
 
         disconnect();
         currentUsername = username;
@@ -154,79 +170,130 @@ public class LiveReaderService extends Service {
         try {
             liveClient = TikTokLive.newClient(username)
 
-                    .onConnected((client, event) -> handler.post(() -> {
-                        updateNotification("Terhubung ke @" + username);
-                        sendStatus("TERHUBUNG • @" + username);
-                    }))
+                    .onConnected((client, event) ->
+                            handler.post(() -> {
+                                updateNotification(
+                                        "Terhubung ke @" + username
+                                );
+
+                                sendStatus(
+                                        "TERHUBUNG • @" + username
+                                );
+                            })
+                    )
 
                     .onComment((client, event) -> {
-                        String user = event.getUser() != null
-                                ? event.getUser().getProfileName()
-                                : "Penonton";
+                        String user =
+                                event.getUser() != null
+                                        ? event.getUser().getProfileName()
+                                        : "Penonton";
 
-                        String comment = event.getText() != null
-                                ? event.getText().trim()
-                                : "";
+                        String comment =
+                                event.getText() != null
+                                        ? event.getText().trim()
+                                        : "";
 
                         if (!comment.isEmpty()) {
-                            eventSpeech("comment", user, comment, "");
+                            eventSpeech(
+                                    "comment",
+                                    user,
+                                    comment,
+                                    ""
+                            );
                         }
                     })
 
                     .onGift((client, event) -> {
-                        String user = event.getUser() != null
-                                ? event.getUser().getProfileName()
-                                : "Penonton";
+                        String user =
+                                event.getUser() != null
+                                        ? event.getUser().getProfileName()
+                                        : "Penonton";
 
-                        String gift = event.getGift() != null
-                                && event.getGift().getName() != null
-                                ? event.getGift().getName()
-                                : "hadiah";
+                        String gift =
+                                event.getGift() != null
+                                        && event.getGift().getName() != null
+                                        ? event.getGift().getName()
+                                        : "";
 
-                        eventSpeech("gift", user, "", gift);
+                        if (!gift.trim().isEmpty()) {
+                            eventSpeech(
+                                    "gift",
+                                    user,
+                                    "",
+                                    gift
+                            );
+                        } else {
+                            Log.w(
+                                    "PIW_TTS",
+                                    "Nama gift tidak tersedia dari event"
+                            );
+                        }
                     })
 
                     .onJoin((client, event) -> {
-                        String user = event.getUser() != null
-                                ? event.getUser().getProfileName()
-                                : "Penonton";
+                        String user =
+                                event.getUser() != null
+                                        ? event.getUser().getProfileName()
+                                        : "Penonton";
 
                         eventSpeech("join", user, "", "");
                     })
 
                     .onFollow((client, event) -> {
-                        String user = event.getUser() != null
-                                ? event.getUser().getProfileName()
-                                : "Penonton";
+                        String user =
+                                event.getUser() != null
+                                        ? event.getUser().getProfileName()
+                                        : "Penonton";
 
                         eventSpeech("follow", user, "", "");
                     })
 
                     .onError((client, event) -> {
-                        String message = event.getException() != null
-                                ? event.getException().getMessage()
-                                : "Kesalahan koneksi";
+                        String message =
+                                event.getException() != null
+                                        ? event.getException().getMessage()
+                                        : "Kesalahan koneksi";
 
                         handler.post(() -> {
-                            sendStatus("Koneksi bermasalah: " + message);
-                            updateNotification("Koneksi bermasalah");
+                            sendStatus(
+                                    "Koneksi bermasalah: " + message
+                            );
+
+                            updateNotification(
+                                    "Koneksi bermasalah"
+                            );
                         });
 
-                        Log.e("PIW_TTS", "TikTok connection error",
-                                event.getException());
+                        Log.e(
+                                "PIW_TTS",
+                                "TikTok connection error",
+                                event.getException()
+                        );
                     })
 
-                    .onDisconnected((client, event) -> handler.post(() -> {
-                        sendStatus("Koneksi LIVE terputus");
-                        updateNotification("Koneksi LIVE terputus");
-                    }))
+                    .onDisconnected((client, event) ->
+                            handler.post(() -> {
+                                sendStatus(
+                                        "Koneksi LIVE terputus"
+                                );
+
+                                updateNotification(
+                                        "Koneksi LIVE terputus"
+                                );
+                            })
+                    )
 
                     .buildAndConnect();
 
         } catch (Exception e) {
             sendStatus("Gagal terhubung: " + e.getMessage());
             updateNotification("Gagal terhubung");
-            Log.e("PIW_TTS", "Could not connect", e);
+
+            Log.e(
+                    "PIW_TTS",
+                    "Could not connect",
+                    e
+            );
         }
     }
 
@@ -238,33 +305,58 @@ public class LiveReaderService extends Service {
     ) {
         if (!TtsConfig.enabled(this, key)) return;
 
+        String rendered = "";
+
         if ("comment".equals(key)) {
+
             comment = TtsConfig.filterText(this, comment);
 
             if (comment != null && !comment.trim().isEmpty()) {
-                enqueue(user + ", " + comment.trim(), key);
+                rendered = user + " " + comment.trim();
             }
 
         } else if ("gift".equals(key)) {
+
             if (gift != null && !gift.trim().isEmpty()) {
-                enqueue(user + " mengirim " + gift.trim(), key);
+                String template =
+                        TtsConfig.template(this, "gift");
+
+                rendered = TtsConfig.render(
+                        template,
+                        user,
+                        comment,
+                        gift.trim()
+                );
             }
 
         } else {
-            String template = TtsConfig.template(this, key);
 
-            String rendered = TtsConfig.render(
-                    template, user, comment, gift
-            ).trim();
+            String template =
+                    TtsConfig.template(this, key);
 
-            if (!rendered.isEmpty()) {
-                enqueue(rendered, key);
-            }
+            rendered = TtsConfig.render(
+                    template,
+                    user,
+                    comment,
+                    gift
+            );
         }
 
-        sendStatus(
-                TtsConfig.TITLES[TtsConfig.index(key)] + ": " + user
-        );
+        if (rendered != null && !rendered.trim().isEmpty()) {
+            enqueue(rendered.trim(), key);
+        }
+
+        try {
+            int index = TtsConfig.index(key);
+
+            if (index >= 0 && index < TtsConfig.TITLES.length) {
+                sendStatus(
+                        TtsConfig.TITLES[index] + ": " + user
+                );
+            }
+        } catch (Exception e) {
+            Log.e("PIW_TTS", "Status error", e);
+        }
     }
 
     private void enqueue(String text, String key) {
@@ -286,6 +378,7 @@ public class LiveReaderService extends Service {
         if (destroyed || !arboReady || speaking) return;
 
         Job job = queue.poll();
+
         if (job == null) return;
 
         speaking = true;
@@ -297,10 +390,23 @@ public class LiveReaderService extends Service {
         sendStatus("Memproses suara: " + job.text);
 
         try {
-            arboEngine.speak(job.text, speed, volume);
+            arboEngine.speak(
+                    job.text,
+                    speed,
+                    volume
+            );
+
         } catch (Exception e) {
-            Log.e("PIW_TTS", "TTS playback error", e);
-            sendStatus("Gagal memutar suara: " + e.getMessage());
+            Log.e(
+                    "PIW_TTS",
+                    "TTS playback error",
+                    e
+            );
+
+            sendStatus(
+                    "Gagal memutar suara: " + e.getMessage()
+            );
+
             updateNotification("Gagal memutar suara");
             finishJob();
         }
@@ -330,7 +436,11 @@ public class LiveReaderService extends Service {
                 liveClient.disconnect();
             }
         } catch (Exception e) {
-            Log.e("PIW_TTS", "Disconnect error", e);
+            Log.e(
+                    "PIW_TTS",
+                    "Disconnect error",
+                    e
+            );
         }
 
         liveClient = null;
@@ -354,11 +464,12 @@ public class LiveReaderService extends Service {
 
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = new NotificationChannel(
-                    CHANNEL,
-                    "PIW TTS",
-                    NotificationManager.IMPORTANCE_LOW
-            );
+            NotificationChannel channel =
+                    new NotificationChannel(
+                            CHANNEL,
+                            "PIW TTS",
+                            NotificationManager.IMPORTANCE_LOW
+                    );
 
             NotificationManager manager =
                     getSystemService(NotificationManager.class);
@@ -378,23 +489,31 @@ public class LiveReaderService extends Service {
         return builder
                 .setContentTitle("PIW TTS")
                 .setContentText(text)
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setSmallIcon(
+                        android.R.drawable.ic_btn_speak_now
+                )
                 .setOngoing(true)
                 .build();
     }
 
     private void updateNotification(String message) {
         NotificationManager manager =
-                (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                (NotificationManager) getSystemService(
+                        NOTIFICATION_SERVICE
+                );
 
         if (manager != null) {
-            manager.notify(NOTIFICATION_ID, notification(message));
+            manager.notify(
+                    NOTIFICATION_ID,
+                    notification(message)
+            );
         }
     }
 
     @Override
     public void onDestroy() {
         destroyed = true;
+
         handler.removeCallbacksAndMessages(null);
 
         disconnect();
