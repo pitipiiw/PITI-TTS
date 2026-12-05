@@ -8,6 +8,10 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.os.Handler;
+import android.os.Looper;
+
+import androidx.webkit.WebViewAssetLoader;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -22,21 +26,28 @@ public class ArboTtsEngine {
     }
 
     private final Context context;
+    private final Handler main = new Handler(Looper.getMainLooper());
+
     private WebView webView;
     private MediaPlayer player;
     private Callback callback;
     private boolean ready = false;
 
+    private final WebViewAssetLoader assetLoader;
+
     public ArboTtsEngine(Context context) {
-        this.context = context.getApplicationContext();
+        this.context = context;
+
+        assetLoader = new WebViewAssetLoader.Builder()
+            .addPathHandler(
+                "/assets/",
+                new WebViewAssetLoader.AssetsPathHandler(context)
+            )
+            .build();
     }
 
     public void initialize(Callback callback) {
         this.callback = callback;
-
-        android.os.Handler main = new android.os.Handler(
-            android.os.Looper.getMainLooper()
-        );
 
         main.post(() -> {
             webView = new WebView(context);
@@ -44,11 +55,22 @@ public class ArboTtsEngine {
             WebSettings settings = webView.getSettings();
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
-            settings.setAllowFileAccess(true);
-            settings.setAllowContentAccess(true);
+            settings.setAllowFileAccess(false);
+            settings.setAllowContentAccess(false);
 
             webView.setWebChromeClient(new WebChromeClient());
-            webView.setWebViewClient(new WebViewClient());
+
+            webView.setWebViewClient(new WebViewClient() {
+                @Override
+                public android.webkit.WebResourceResponse shouldInterceptRequest(
+                    WebView view,
+                    android.webkit.WebResourceRequest request
+                ) {
+                    return assetLoader.shouldInterceptRequest(
+                        request.getUrl()
+                    );
+                }
+            });
 
             webView.addJavascriptInterface(
                 new Bridge(),
@@ -56,7 +78,7 @@ public class ArboTtsEngine {
             );
 
             webView.loadUrl(
-                "file:///android_asset/arbotts/bridge.html"
+                "https://appassets.androidplatform.net/assets/arbotts/bridge.html"
             );
         });
     }
@@ -65,28 +87,22 @@ public class ArboTtsEngine {
 
         @JavascriptInterface
         public void onReady() {
-            ready = true;
-
-            if (callback != null) {
-                callback.onReady();
-            }
+            main.post(() -> {
+                ready = true;
+                if (callback != null) callback.onReady();
+            });
         }
 
         @JavascriptInterface
         public void onError(String message) {
-            ready = false;
-
-            if (callback != null) {
-                callback.onError(message);
-            }
+            main.post(() -> {
+                ready = false;
+                if (callback != null) callback.onError(message);
+            });
         }
 
         @JavascriptInterface
         public void onAudio(String base64, double volume) {
-            android.os.Handler main = new android.os.Handler(
-                android.os.Looper.getMainLooper()
-            );
-
             main.post(() -> playAudio(base64, volume));
         }
     }
@@ -100,8 +116,7 @@ public class ArboTtsEngine {
                 "arbotts_output.wav"
             );
 
-            try (FileOutputStream output =
-                     new FileOutputStream(file)) {
+            try (FileOutputStream output = new FileOutputStream(file)) {
                 output.write(audio);
             }
 
@@ -116,17 +131,13 @@ public class ArboTtsEngine {
             );
 
             player.setDataSource(file.getAbsolutePath());
-            player.setVolume(
-                (float) Math.max(0, Math.min(1, volume)),
-                (float) Math.max(0, Math.min(1, volume))
-            );
+
+            float v = (float) Math.max(0, Math.min(1, volume));
+            player.setVolume(v, v);
 
             player.setOnCompletionListener(mp -> {
                 stopPlayback();
-
-                if (callback != null) {
-                    callback.onComplete();
-                }
+                if (callback != null) callback.onComplete();
             });
 
             player.setOnErrorListener((mp, what, extra) -> {
@@ -147,11 +158,7 @@ public class ArboTtsEngine {
         }
     }
 
-    public void speak(
-        String text,
-        float speed,
-        float volume
-    ) {
+    public void speak(String text, float speed, float volume) {
         if (!ready || webView == null) {
             if (callback != null) {
                 callback.onError("ArboTTS belum siap");
@@ -160,10 +167,6 @@ public class ArboTtsEngine {
         }
 
         String safeText = org.json.JSONObject.quote(text);
-
-        android.os.Handler main = new android.os.Handler(
-            android.os.Looper.getMainLooper()
-        );
 
         main.post(() -> webView.evaluateJavascript(
             "window.ArboTTS.speak(" +
@@ -180,15 +183,13 @@ public class ArboTtsEngine {
     }
 
     public void stop() {
-        stopPlayback();
+        main.post(this::stopPlayback);
     }
 
     private void stopPlayback() {
         if (player != null) {
             try {
-                if (player.isPlaying()) {
-                    player.stop();
-                }
+                if (player.isPlaying()) player.stop();
                 player.release();
             } catch (Exception ignored) {
             }
@@ -198,13 +199,13 @@ public class ArboTtsEngine {
 
     public void release() {
         ready = false;
-        stopPlayback();
+        main.post(() -> {
+            stopPlayback();
 
-        if (webView != null) {
-            webView.post(() -> {
+            if (webView != null) {
                 webView.destroy();
                 webView = null;
-            });
-        }
+            }
+        });
     }
 }
