@@ -1,5 +1,6 @@
 package com.piw.ttslive;
 
+import android.app.*;
 import android.content.Context;
 import android.media.MediaPlayer;
 import android.os.Handler;
@@ -7,18 +8,13 @@ import android.os.Looper;
 
 import com.k2fsa.sherpa.onnx.*;
 
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
+import org.apache.commons.compress.archivers.tar.*;
+import org.apache.commons.compress.compressors.bzip2.*;
 
 import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.*;
 
 public class PiperTtsEngine {
 
@@ -27,17 +23,22 @@ public class PiperTtsEngine {
     private static File audioFile;
     private static boolean initializing = false;
 
-    private static final String MODEL_URL =
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-id_ID-news_tts-medium.tar.bz2";
+    private static final int NOTIFICATION_ID = 3030;
+    private static final String CHANNEL = "piw_piper";
 
     private static final String MODEL_NAME =
             "id_ID-news_tts-medium.onnx";
+
+    private static final String MODEL_URL =
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-id_ID-news_tts-medium.tar.bz2";
 
     private static final ExecutorService executor =
             Executors.newSingleThreadExecutor();
 
     private static final Handler main =
             new Handler(Looper.getMainLooper());
+
+    private static Context appContext;
 
     public interface Callback {
         void onReady(boolean success, String message);
@@ -46,6 +47,8 @@ public class PiperTtsEngine {
 
     public static synchronized void initialize(
             Context context, String modelPath, Callback callback) {
+
+        appContext = context.getApplicationContext();
 
         if (engine != null) {
             notifyReady(callback, true, "Piper Indonesia siap");
@@ -59,29 +62,25 @@ public class PiperTtsEngine {
 
         initializing = true;
 
-        Context appContext = context.getApplicationContext();
-
         executor.execute(() -> {
             try {
+                createChannel();
+
                 File dir = new File(modelPath);
 
                 if (!modelComplete(dir)) {
-                    notifyReady(callback, false,
-                            "Mengunduh model suara Indonesia...");
-
+                    showNotification("Mengunduh model suara Indonesia...");
                     downloadAndExtract(dir);
                 }
 
-                File model = new File(dir, MODEL_NAME);
-                File tokens = new File(dir, "tokens.txt");
-                File espeak = new File(dir, "espeak-ng-data");
+                showNotification("Memuat mesin suara Piper...");
 
                 OfflineTtsVitsModelConfig vits =
                         new OfflineTtsVitsModelConfig();
 
-                vits.setModel(model.getAbsolutePath());
-                vits.setTokens(tokens.getAbsolutePath());
-                vits.setDataDir(espeak.getAbsolutePath());
+                vits.setModel(new File(dir, MODEL_NAME).getAbsolutePath());
+                vits.setTokens(new File(dir, "tokens.txt").getAbsolutePath());
+                vits.setDataDir(new File(dir, "espeak-ng-data").getAbsolutePath());
 
                 OfflineTtsModelConfig modelConfig =
                         new OfflineTtsModelConfig();
@@ -94,28 +93,29 @@ public class PiperTtsEngine {
                 config.setModel(modelConfig);
                 config.setMaxNumSentences(1);
 
-                OfflineTts newEngine = new OfflineTts(null, config);
+                engine = new OfflineTts(null, config);
 
-                File newAudioFile = new File(
+                audioFile = new File(
                         appContext.getCacheDir(), "piw_voice.wav");
 
-                engine = newEngine;
-                audioFile = newAudioFile;
                 initializing = false;
 
+                cancelNotification();
                 notifyReady(callback, true, "Piper Indonesia siap");
 
             } catch (Exception e) {
                 initializing = false;
+
+                showNotification("Piper gagal: " + errorMessage(e));
                 notifyReady(callback, false,
-                        "Piper gagal: " + e.getMessage());
+                        "Piper gagal: " + errorMessage(e));
             }
         });
     }
 
     private static boolean modelComplete(File dir) {
-        return new File(dir, MODEL_NAME).exists()
-                && new File(dir, "tokens.txt").exists()
+        return new File(dir, MODEL_NAME).isFile()
+                && new File(dir, "tokens.txt").isFile()
                 && new File(dir, "espeak-ng-data").isDirectory();
     }
 
@@ -123,15 +123,13 @@ public class PiperTtsEngine {
             throws Exception {
 
         File parent = target.getParentFile();
+
         if (parent != null && !parent.exists()) {
             parent.mkdirs();
         }
 
-        File archive = new File(
-                parent, "piw_piper_model.tar.bz2");
-
-        File staging = new File(
-                parent, "piw_piper_extract");
+        File archive = new File(parent, "piw_piper_model.tar.bz2");
+        File staging = new File(parent, "piw_piper_extract");
 
         deleteRecursive(staging);
 
@@ -139,108 +137,86 @@ public class PiperTtsEngine {
             throw new IOException("Gagal membuat folder model");
         }
 
-        HttpURLConnection connection = null;
+        HttpURLConnection connection =
+                (HttpURLConnection) new URL(MODEL_URL).openConnection();
+
+        connection.setConnectTimeout(30000);
+        connection.setReadTimeout(60000);
+        connection.setInstanceFollowRedirects(true);
+        connection.setRequestProperty("User-Agent", "PIW-TTS");
 
         try {
-            URL url = new URL(MODEL_URL);
-            connection = (HttpURLConnection) url.openConnection();
-            connection.setConnectTimeout(30000);
-            connection.setReadTimeout(60000);
-            connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty(
-                    "User-Agent", "PIW-TTS-Android");
-
             int response = connection.getResponseCode();
 
-            if (response != HttpURLConnection.HTTP_OK) {
-                throw new IOException(
-                        "Download gagal. HTTP " + response);
+            if (response != 200) {
+                throw new IOException("HTTP " + response);
             }
 
-            try (InputStream input =
-                         new BufferedInputStream(
-                                 connection.getInputStream());
-                 FileOutputStream output =
-                         new FileOutputStream(archive)) {
+            try (InputStream in = connection.getInputStream();
+                 FileOutputStream out = new FileOutputStream(archive)) {
 
                 byte[] buffer = new byte[8192];
                 int count;
 
-                while ((count = input.read(buffer)) != -1) {
-                    output.write(buffer, 0, count);
+                while ((count = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, count);
                 }
             }
 
         } finally {
-            if (connection != null) {
-                connection.disconnect();
-            }
+            connection.disconnect();
         }
 
-        try (InputStream fileInput =
-                     new BufferedInputStream(
-                             new FileInputStream(archive));
-             BZip2CompressorInputStream bzInput =
-                     new BZip2CompressorInputStream(fileInput);
+        try (InputStream in = new FileInputStream(archive);
+             BZip2CompressorInputStream bz =
+                     new BZip2CompressorInputStream(in);
              TarArchiveInputStream tar =
-                     new TarArchiveInputStream(bzInput)) {
+                     new TarArchiveInputStream(bz)) {
 
             TarArchiveEntry entry;
 
             while ((entry = tar.getNextTarEntry()) != null) {
 
-                File outputFile = new File(staging, entry.getName());
+                File output = new File(staging, entry.getName());
 
-                Path rootPath = staging.toPath().toRealPath();
-                Path outputPath = outputFile.toPath().normalize();
-
-                if (!outputPath.startsWith(staging.toPath().normalize())) {
+                if (!output.toPath().normalize()
+                        .startsWith(staging.toPath().normalize())) {
                     throw new IOException("Arsip model tidak aman");
                 }
 
                 if (entry.isDirectory()) {
-                    outputFile.mkdirs();
+                    output.mkdirs();
                     continue;
                 }
 
-                File outputParent = outputFile.getParentFile();
+                File p = output.getParentFile();
+                if (p != null) p.mkdirs();
 
-                if (outputParent != null && !outputParent.exists()) {
-                    outputParent.mkdirs();
-                }
-
-                try (FileOutputStream output =
-                             new FileOutputStream(outputFile)) {
-
+                try (FileOutputStream out = new FileOutputStream(output)) {
                     byte[] buffer = new byte[8192];
                     int count;
 
                     while ((count = tar.read(buffer)) != -1) {
-                        output.write(buffer, 0, count);
+                        out.write(buffer, 0, count);
                     }
                 }
             }
         }
 
-        File modelFile = findFile(staging, MODEL_NAME);
-        File tokensFile = findFile(staging, "tokens.txt");
-        File espeakDir = findDirectory(staging, "espeak-ng-data");
+        File model = findFile(staging, MODEL_NAME);
+        File tokens = findFile(staging, "tokens.txt");
+        File espeak = findDirectory(staging, "espeak-ng-data");
 
-        if (modelFile == null || tokensFile == null || espeakDir == null) {
+        if (model == null || tokens == null || espeak == null) {
             throw new IOException("Isi model Piper tidak lengkap");
         }
 
         deleteRecursive(target);
+        target.mkdirs();
 
-        if (!target.mkdirs()) {
-            throw new IOException("Gagal membuat folder Piper");
-        }
-
-        copyFile(modelFile, new File(target, MODEL_NAME));
-        copyFile(tokensFile, new File(target, "tokens.txt"));
-
-        copyDirectory(espeakDir,
-                new File(target, "espeak-ng-data"));
+        copyFile(model, new File(target, MODEL_NAME));
+        copyFile(tokens, new File(target, "tokens.txt"));
+        copyDirectory(espeak, new File(target, "espeak-ng-data"));
 
         deleteRecursive(staging);
         archive.delete();
@@ -252,16 +228,13 @@ public class PiperTtsEngine {
 
     private static File findFile(File dir, String name) {
         File[] files = dir.listFiles();
-
         if (files == null) return null;
 
-        for (File file : files) {
-            if (file.isFile() && file.getName().equals(name)) {
-                return file;
-            }
+        for (File f : files) {
+            if (f.isFile() && f.getName().equals(name)) return f;
 
-            if (file.isDirectory()) {
-                File found = findFile(file, name);
+            if (f.isDirectory()) {
+                File found = findFile(f, name);
                 if (found != null) return found;
             }
         }
@@ -271,16 +244,13 @@ public class PiperTtsEngine {
 
     private static File findDirectory(File dir, String name) {
         File[] files = dir.listFiles();
-
         if (files == null) return null;
 
-        for (File file : files) {
-            if (file.isDirectory() && file.getName().equals(name)) {
-                return file;
-            }
+        for (File f : files) {
+            if (f.isDirectory() && f.getName().equals(name)) return f;
 
-            if (file.isDirectory()) {
-                File found = findDirectory(file, name);
+            if (f.isDirectory()) {
+                File found = findDirectory(f, name);
                 if (found != null) return found;
             }
         }
@@ -291,14 +261,14 @@ public class PiperTtsEngine {
     private static void copyFile(File source, File destination)
             throws IOException {
 
-        try (InputStream input = new FileInputStream(source);
-             OutputStream output = new FileOutputStream(destination)) {
+        try (InputStream in = new FileInputStream(source);
+             OutputStream out = new FileOutputStream(destination)) {
 
             byte[] buffer = new byte[8192];
             int count;
 
-            while ((count = input.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
+            while ((count = in.read(buffer)) != -1) {
+                out.write(buffer, 0, count);
             }
         }
     }
@@ -306,21 +276,18 @@ public class PiperTtsEngine {
     private static void copyDirectory(File source, File destination)
             throws IOException {
 
-        if (!destination.exists() && !destination.mkdirs()) {
-            throw new IOException("Gagal membuat folder espeak");
-        }
+        if (!destination.exists()) destination.mkdirs();
 
         File[] files = source.listFiles();
-
         if (files == null) return;
 
-        for (File file : files) {
-            File dest = new File(destination, file.getName());
+        for (File f : files) {
+            File dest = new File(destination, f.getName());
 
-            if (file.isDirectory()) {
-                copyDirectory(file, dest);
+            if (f.isDirectory()) {
+                copyDirectory(f, dest);
             } else {
-                copyFile(file, dest);
+                copyFile(f, dest);
             }
         }
     }
@@ -332,9 +299,7 @@ public class PiperTtsEngine {
             File[] files = file.listFiles();
 
             if (files != null) {
-                for (File child : files) {
-                    deleteRecursive(child);
-                }
+                for (File f : files) deleteRecursive(f);
             }
         }
 
@@ -355,9 +320,8 @@ public class PiperTtsEngine {
             return;
         }
 
-        final String speechText = text.trim();
-        final float safeSpeed = Math.max(0.5f, Math.min(2.0f, speed));
-        final float safeVolume = Math.max(0f, Math.min(1f, volume));
+        float safeSpeed = Math.max(0.5f, Math.min(2f, speed));
+        float safeVolume = Math.max(0f, Math.min(1f, volume));
 
         executor.execute(() -> {
             try {
@@ -368,11 +332,10 @@ public class PiperTtsEngine {
 
                 GeneratedAudio audio =
                         engine.generateWithConfigAndCallback(
-                                speechText, generation, samples -> 1);
+                                text.trim(), generation, samples -> 1);
 
                 if (audio == null) {
-                    finish(callback);
-                    return;
+                    throw new Exception("Audio tidak berhasil dibuat");
                 }
 
                 audio.save(audioFile.getAbsolutePath());
@@ -380,6 +343,8 @@ public class PiperTtsEngine {
                 main.post(() -> playAudio(safeVolume, callback));
 
             } catch (Exception e) {
+                notifyReady(callback, false,
+                        "Gagal membuat suara: " + errorMessage(e));
                 finish(callback);
             }
         });
@@ -400,6 +365,8 @@ public class PiperTtsEngine {
 
             player.setOnErrorListener((mp, what, extra) -> {
                 releasePlayer();
+                notifyReady(callback, false,
+                        "Gagal memutar audio: " + what);
                 finish(callback);
                 return true;
             });
@@ -409,6 +376,8 @@ public class PiperTtsEngine {
                     mp.start();
                 } catch (Exception e) {
                     releasePlayer();
+                    notifyReady(callback, false,
+                            "Gagal memulai audio: " + errorMessage(e));
                     finish(callback);
                 }
             });
@@ -417,8 +386,59 @@ public class PiperTtsEngine {
 
         } catch (Exception e) {
             releasePlayer();
+            notifyReady(callback, false,
+                    "Gagal memutar audio: " + errorMessage(e));
             finish(callback);
         }
+    }
+
+    private static void createChannel() {
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL, "Download Suara PIW TTS",
+                    NotificationManager.IMPORTANCE_LOW);
+
+            appContext.getSystemService(NotificationManager.class)
+                    .createNotificationChannel(channel);
+        }
+    }
+
+    private static void showNotification(String message) {
+        main.post(() -> {
+            Notification.Builder builder =
+                    android.os.Build.VERSION.SDK_INT >= 26
+                            ? new Notification.Builder(appContext, CHANNEL)
+                            : new Notification.Builder(appContext);
+
+            Notification notification = builder
+                    .setContentTitle("PIW TTS")
+                    .setContentText(message)
+                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setOngoing(true)
+                    .build();
+
+            NotificationManager manager =
+                    (NotificationManager) appContext.getSystemService(
+                            Context.NOTIFICATION_SERVICE);
+
+            manager.notify(NOTIFICATION_ID, notification);
+        });
+    }
+
+    private static void cancelNotification() {
+        main.post(() -> {
+            NotificationManager manager =
+                    (NotificationManager) appContext.getSystemService(
+                            Context.NOTIFICATION_SERVICE);
+
+            manager.cancel(NOTIFICATION_ID);
+        });
+    }
+
+    private static String errorMessage(Exception e) {
+        return e.getMessage() == null
+                ? e.getClass().getSimpleName()
+                : e.getMessage();
     }
 
     private static void releasePlayer() {
@@ -431,7 +451,6 @@ public class PiperTtsEngine {
                 if (player.isPlaying()) player.stop();
 
                 player.release();
-
             } catch (Exception ignored) {}
 
             player = null;
