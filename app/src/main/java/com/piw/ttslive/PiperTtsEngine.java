@@ -24,6 +24,8 @@ public class PiperTtsEngine {
 
     private static File audioFile;
 
+    private static boolean initializing = false;
+
     public interface Callback {
         void onReady(boolean success, String message);
         void onFinished();
@@ -34,21 +36,43 @@ public class PiperTtsEngine {
             String modelPath,
             Callback callback
     ) {
+
+        if (initializing) {
+            notifyReady(callback, false, "Piper sedang disiapkan");
+            return;
+        }
+
+        initializing = true;
+
         executor.execute(() -> {
+
             try {
+
                 File dir = new File(modelPath);
 
-                File model = new File(dir,
-                        "id_ID-news_tts-medium.onnx");
+                File model = new File(
+                        dir,
+                        "id_ID-news_tts-medium.onnx"
+                );
 
-                File tokens = new File(dir, "tokens.txt");
+                File tokens = new File(
+                        dir,
+                        "tokens.txt"
+                );
 
-                File espeak = new File(dir, "espeak-ng-data");
+                File espeak = new File(
+                        dir,
+                        "espeak-ng-data"
+                );
 
-                if (!model.exists()
+                if (!dir.exists()
+                        || !model.exists()
                         || !tokens.exists()
                         || !espeak.exists()) {
-                    throw new Exception("Model Piper belum lengkap");
+
+                    throw new Exception(
+                            "File model Piper belum lengkap"
+                    );
                 }
 
                 OfflineTtsVitsModelConfig vits =
@@ -71,32 +95,35 @@ public class PiperTtsEngine {
                 config.setModel(modelConfig);
                 config.setMaxNumSentences(1);
 
-                // CONSTRUCTOR YANG BENAR
-                engine = new OfflineTts(null, config);
+                OfflineTts newEngine =
+                        new OfflineTts(null, config);
 
-                audioFile = new File(
-                        context.getCacheDir(),
+                File newAudioFile = new File(
+                        context.getApplicationContext()
+                                .getCacheDir(),
                         "piw_voice.wav"
                 );
 
-                main.post(() -> {
-                    if (callback != null) {
-                        callback.onReady(
-                                true,
-                                "Piper Indonesia siap"
-                        );
-                    }
-                });
+                engine = newEngine;
+                audioFile = newAudioFile;
+
+                initializing = false;
+
+                notifyReady(
+                        callback,
+                        true,
+                        "Piper Indonesia siap"
+                );
 
             } catch (Exception e) {
-                main.post(() -> {
-                    if (callback != null) {
-                        callback.onReady(
-                                false,
-                                "Piper gagal: " + e.getMessage()
-                        );
-                    }
-                });
+
+                initializing = false;
+
+                notifyReady(
+                        callback,
+                        false,
+                        "Piper gagal: " + e.getMessage()
+                );
             }
         });
     }
@@ -107,74 +134,170 @@ public class PiperTtsEngine {
             float volume,
             Callback callback
     ) {
-        if (engine == null || text == null
-                || text.trim().isEmpty()) {
+
+        if (text == null || text.trim().isEmpty()) {
+            finish(callback);
             return;
         }
 
+        if (engine == null || audioFile == null) {
+            notifyReady(
+                    callback,
+                    false,
+                    "Mesin Piper belum siap"
+            );
+
+            finish(callback);
+            return;
+        }
+
+        final String speechText = text.trim();
+
+        final float safeSpeed =
+                Math.max(0.5f, Math.min(2.0f, speed));
+
+        final float safeVolume =
+                Math.max(0.0f, Math.min(1.0f, volume));
+
         executor.execute(() -> {
+
             try {
+
+                if (engine == null) {
+                    finish(callback);
+                    return;
+                }
+
                 GenerationConfig generation =
                         new GenerationConfig();
 
                 generation.setSid(0);
-                generation.setSpeed(speed);
+                generation.setSpeed(safeSpeed);
                 generation.setSilenceScale(0.2f);
 
                 GeneratedAudio audio =
                         engine.generateWithConfigAndCallback(
-                                text,
+                                speechText,
                                 generation,
                                 samples -> 1
                         );
 
+                if (audio == null) {
+                    finish(callback);
+                    return;
+                }
+
                 audio.save(audioFile.getAbsolutePath());
 
-                main.post(() -> {
-                    try {
-                        if (player != null) {
-                            player.release();
-                            player = null;
-                        }
-
-                        player = new MediaPlayer();
-
-                        player.setDataSource(
-                                audioFile.getAbsolutePath()
-                        );
-
-                        player.setVolume(volume, volume);
-
-                        player.setOnCompletionListener(mp -> {
-                            mp.release();
-                            player = null;
-
-                            if (callback != null) {
-                                callback.onFinished();
-                            }
-                        });
-
-                        // PASANG LISTENER SEBELUM prepareAsync
-                        player.setOnPreparedListener(
-                                MediaPlayer::start
-                        );
-
-                        player.prepareAsync();
-
-                    } catch (Exception e) {
-                        if (callback != null) {
-                            callback.onFinished();
-                        }
-                    }
-                });
+                main.post(() -> playAudio(
+                        safeVolume,
+                        callback
+                ));
 
             } catch (Exception e) {
-                main.post(() -> {
-                    if (callback != null) {
-                        callback.onFinished();
-                    }
-                });
+
+                finish(callback);
             }
+        });
+    }
+
+    private static void playAudio(
+            float volume,
+            Callback callback
+    ) {
+
+        try {
+
+            releasePlayer();
+
+            player = new MediaPlayer();
+
+            player.setDataSource(
+                    audioFile.getAbsolutePath()
+            );
+
+            player.setVolume(volume, volume);
+
+            player.setOnCompletionListener(mp -> {
+
+                releasePlayer();
+                finish(callback);
+
+            });
+
+            player.setOnErrorListener((mp, what, extra) -> {
+
+                releasePlayer();
+                finish(callback);
+
+                return true;
+            });
+
+            player.setOnPreparedListener(mp -> {
+
+                try {
+                    mp.start();
+                } catch (Exception e) {
+                    releasePlayer();
+                    finish(callback);
+                }
+
+            });
+
+            player.prepareAsync();
+
+        } catch (Exception e) {
+
+            releasePlayer();
+            finish(callback);
+        }
+    }
+
+    private static void releasePlayer() {
+
+        if (player != null) {
+
+            try {
+                player.setOnCompletionListener(null);
+                player.setOnErrorListener(null);
+                player.setOnPreparedListener(null);
+
+                if (player.isPlaying()) {
+                    player.stop();
+                }
+
+                player.release();
+
+            } catch (Exception ignored) {
+            }
+
+            player = null;
+        }
+    }
+
+    private static void notifyReady(
+            Callback callback,
+            boolean success,
+            String message
+    ) {
+
+        main.post(() -> {
+
+            if (callback != null) {
+                callback.onReady(success, message);
+            }
+
+        });
+    }
+
+    private static void finish(Callback callback) {
+
+        main.post(() -> {
+
+            if (callback != null) {
+                callback.onFinished();
+            }
+
         });
     }
 
@@ -183,23 +306,28 @@ public class PiperTtsEngine {
     }
 
     public static void stop() {
-        main.post(() -> {
-            if (player != null) {
-                player.stop();
-                player.release();
-                player = null;
-            }
-        });
+
+        main.post(PiperTtsEngine::releasePlayer);
     }
 
     public static void release() {
+
         stop();
 
         executor.execute(() -> {
+
             if (engine != null) {
-                engine.release();
+
+                try {
+                    engine.release();
+                } catch (Exception ignored) {
+                }
+
                 engine = null;
             }
+
+            audioFile = null;
+            initializing = false;
         });
     }
 }
