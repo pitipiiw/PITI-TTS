@@ -22,5 +22,8 @@ android {
 
 dependencies {
     implementation 'androidx.core:core:1.15.0'
+
     implementation 'com.github.jwdeveloper.TikTok-Live-Java:Client:1.13.1-Release'
+
+    implementation 'com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.5'
 }
