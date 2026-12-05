@@ -5,8 +5,8 @@ import android.content.*;
 import android.os.*;
 import android.speech.tts.*;
 import androidx.core.app.NotificationCompat;
-import com.jwdeveloper.tiktok.TikTokLive;
-import com.jwdeveloper.tiktok.live.LiveClient;
+import io.github.jwdeveloper.tiktok.client.TikTokLive;
+import io.github.jwdeveloper.tiktok.api.live.LiveClient;
 import java.util.*;
 
 public class LiveReaderService extends Service implements TextToSpeech.OnInitListener {
