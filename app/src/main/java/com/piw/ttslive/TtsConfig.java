@@ -3,7 +3,6 @@ package com.piw.ttslive;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import java.util.Locale;
 import java.util.regex.Pattern;
 
 public final class TtsConfig {
@@ -17,8 +16,8 @@ public final class TtsConfig {
     };
 
     public static final String[] DEFAULTS = {
-            "{username} berkomentar: {comment}",
-            "Terima kasih {username} atas gift-nya!",
+            "{username} {comment}",
+            "Terima kasih {username} atas {gift} nya!",
             "Selamat datang {username}, mampir dulu!",
             "Terima kasih {username} sudah follow!"
     };
@@ -39,10 +38,19 @@ public final class TtsConfig {
     }
 
     public static String template(Context c, String key) {
-        return p(c).getString(
+        String saved = p(c).getString(
                 key + "_template",
                 DEFAULTS[index(key)]
         );
+
+        if ("gift".equals(key) &&
+                "Terima kasih {username} atas gift-nya!".equals(saved)) {
+
+            saved = DEFAULTS[index(key)];
+            template(c, key, saved);
+        }
+
+        return saved;
     }
 
     public static void template(Context c, String key, String value) {
@@ -84,8 +92,6 @@ public final class TtsConfig {
         ).apply();
     }
 
-    // FILTER KATA KASAR
-
     public static boolean filterEnabled(Context c) {
         return p(c).getBoolean("profanity_filter_enabled", true);
     }
@@ -107,7 +113,6 @@ public final class TtsConfig {
     }
 
     public static String filterText(Context c, String text) {
-
         if (text == null || text.isEmpty() || !filterEnabled(c)) {
             return text == null ? "" : text;
         }
@@ -122,12 +127,9 @@ public final class TtsConfig {
         String[] blocked = words.split("[,\\n]");
 
         for (String word : blocked) {
-
             word = word.trim();
 
-            if (word.isEmpty()) {
-                continue;
-            }
+            if (word.isEmpty()) continue;
 
             String regex = "(?iu)(?<![\\p{L}\\p{N}_])"
                     + Pattern.quote(word)
@@ -140,7 +142,6 @@ public final class TtsConfig {
     }
 
     public static int index(String key) {
-
         for (int i = 0; i < KEYS.length; i++) {
             if (KEYS[i].equals(key)) {
                 return i;
@@ -156,7 +157,6 @@ public final class TtsConfig {
             String comment,
             String gift
     ) {
-
         if (template == null) {
             template = "";
         }
