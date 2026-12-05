@@ -16,6 +16,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Remove Old ArboTTS and ONNX Assets
+        run: |
+          rm -rf app/src/main/assets/arbotts
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -32,39 +36,6 @@ jobs:
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
           yes | "$SDKMANAGER" --licenses
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
-
-      - name: Download ArboTTS Engine
-        run: |
-          set -e
-          BASE="https://raw.githubusercontent.com/ARBO-TEAM/arbotts-demo/main"
-          DIR="app/src/main/assets/arbotts"
-
-          mkdir -p "$DIR/models" "$DIR/ort"
-
-          for FILE in app.js g2p.js dsp.js en_dict.js wav.js; do
-            curl -fL "$BASE/$FILE" -o "$DIR/$FILE"
-          done
-
-          curl -fL "$BASE/models/arbo_paradee_8m.onnx" \
-            -o "$DIR/models/arbo_paradee_8m.onnx"
-
-          curl -fL "$BASE/models/vocab.json" \
-            -o "$DIR/models/vocab.json"
-
-      - name: Download ONNX Runtime Web
-        run: |
-          set -e
-          mkdir -p /tmp/ort
-          cd /tmp/ort
-
-          npm pack onnxruntime-web@1.20.1
-          tar -xzf onnxruntime-web-1.20.1.tgz
-
-          DIR="$GITHUB_WORKSPACE/app/src/main/assets/arbotts/ort"
-
-          cp package/dist/ort.wasm.min.js "$DIR/ort.wasm.min.js"
-          cp package/dist/ort-wasm-simd-threaded.wasm "$DIR/ort-wasm-simd-threaded.wasm"
-          cp package/dist/ort-wasm-simd-threaded.mjs "$DIR/ort-wasm-simd-threaded.mjs"
 
       - name: Build APK
         run: gradle --no-daemon assembleDebug
