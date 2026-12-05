@@ -13,17 +13,10 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 public class LiveReaderService extends Service {
 
-    public static final String ACTION_START =
-            "com.piw.ttslive.START";
-
-    public static final String ACTION_PREVIEW =
-            "com.piw.ttslive.PREVIEW";
-
-    public static final String ACTION_STOP =
-            "com.piw.ttslive.STOP";
-
-    public static final String ACTION_STATUS =
-            "com.piw.ttslive.STATUS";
+    public static final String ACTION_START = "com.piw.ttslive.START";
+    public static final String ACTION_PREVIEW = "com.piw.ttslive.PREVIEW";
+    public static final String ACTION_STOP = "com.piw.ttslive.STOP";
+    public static final String ACTION_STATUS = "com.piw.ttslive.STATUS";
 
     private static final String CHANNEL = "piw_live_reader";
     private static final int NOTIFICATION_ID = 2026;
@@ -37,11 +30,8 @@ public class LiveReaderService extends Service {
 
     private String currentUsername = "";
 
-    private final Handler handler =
-            new Handler(Looper.getMainLooper());
-
-    private final Queue<Job> queue =
-            new ConcurrentLinkedQueue<>();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Queue<Job> queue = new ConcurrentLinkedQueue<>();
 
     private Job currentJob;
 
@@ -63,25 +53,20 @@ public class LiveReaderService extends Service {
     }
 
     private void initializeArboTTS() {
+        sendStatus("Memuat TTS Android...");
+        updateNotification("Memuat TTS Android...");
 
-        sendStatus("Memuat mesin ArboTTS...");
-        updateNotification("Memuat mesin ArboTTS...");
-
-        // Gunakan context Service, bukan application context.
         arboEngine = new ArboTtsEngine(this);
 
         arboEngine.initialize(new ArboTtsEngine.Callback() {
-
             @Override
             public void onReady() {
                 handler.post(() -> {
                     if (destroyed) return;
 
                     arboReady = true;
-
-                    sendStatus("ArboTTS siap digunakan");
-                    updateNotification("ArboTTS siap digunakan");
-
+                    sendStatus("TTS Android siap digunakan");
+                    updateNotification("TTS Android siap digunakan");
                     speakNext();
                 });
             }
@@ -93,15 +78,13 @@ public class LiveReaderService extends Service {
 
                     arboReady = false;
 
-                    String error = "ArboTTS gagal: " + message;
+                    String error = "TTS gagal: " + message;
 
                     Log.e("PIW_TTS", error);
                     sendStatus(error);
                     updateNotification(error);
 
-                    if (speaking) {
-                        finishJob();
-                    }
+                    if (speaking) finishJob();
                 });
             }
 
@@ -114,7 +97,6 @@ public class LiveReaderService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-
         if (intent == null) return START_NOT_STICKY;
 
         String action = intent.getAction();
@@ -126,9 +108,7 @@ public class LiveReaderService extends Service {
             return START_NOT_STICKY;
         }
 
-        if (ACTION_START.equals(action)
-                || ACTION_PREVIEW.equals(action)) {
-
+        if (ACTION_START.equals(action) || ACTION_PREVIEW.equals(action)) {
             startForeground(
                     NOTIFICATION_ID,
                     notification("PIW TTS sedang berjalan")
@@ -136,7 +116,6 @@ public class LiveReaderService extends Service {
         }
 
         if (ACTION_START.equals(action)) {
-
             String username = intent.getStringExtra("username");
 
             if (username == null || username.trim().isEmpty()) {
@@ -150,7 +129,6 @@ public class LiveReaderService extends Service {
             connect(username);
 
         } else if (ACTION_PREVIEW.equals(action)) {
-
             String key = intent.getStringExtra("feature");
             String text = intent.getStringExtra("text");
 
@@ -165,12 +143,10 @@ public class LiveReaderService extends Service {
     }
 
     private void connect(String username) {
-
         if (username.equalsIgnoreCase(currentUsername)
                 && liveClient != null) return;
 
         disconnect();
-
         currentUsername = username;
 
         updateNotification("Menghubungkan ke @" + username);
@@ -204,8 +180,9 @@ public class LiveReaderService extends Service {
                                 : "Penonton";
 
                         String gift = event.getGift() != null
+                                && event.getGift().getName() != null
                                 ? event.getGift().getName()
-                                : "gift";
+                                : "hadiah";
 
                         eventSpeech("gift", user, "", gift);
                     })
@@ -264,16 +241,28 @@ public class LiveReaderService extends Service {
 
         if ("comment".equals(key)) {
             comment = TtsConfig.filterText(this, comment);
-        }
 
-        String template = TtsConfig.template(this, key);
+            if (comment != null && !comment.trim().isEmpty()) {
+                enqueue(user + ", " + comment.trim(), key);
+            }
 
-        String rendered = TtsConfig.render(
-                template, user, comment, gift
-        ).trim();
+        } else if ("gift".equals(key)) {
 
-        if (!rendered.isEmpty()) {
-            enqueue(rendered, key);
+            // Sebut username dan nama item gift yang sebenarnya.
+            if (gift != null && !gift.trim().isEmpty()) {
+                enqueue(user + " mengirim " + gift.trim(), key);
+            }
+
+        } else {
+            String template = TtsConfig.template(this, key);
+
+            String rendered = TtsConfig.render(
+                    template, user, comment, gift
+            ).trim();
+
+            if (!rendered.isEmpty()) {
+                enqueue(rendered, key);
+            }
         }
 
         sendStatus(
@@ -288,7 +277,7 @@ public class LiveReaderService extends Service {
             queue.offer(new Job(text, key));
 
             if (!arboReady) {
-                sendStatus("Menunggu ArboTTS siap...");
+                sendStatus("Menunggu TTS Android siap...");
                 return;
             }
 
@@ -313,7 +302,7 @@ public class LiveReaderService extends Service {
         try {
             arboEngine.speak(job.text, speed, volume);
         } catch (Exception e) {
-            Log.e("PIW_TTS", "ArboTTS playback error", e);
+            Log.e("PIW_TTS", "TTS playback error", e);
             sendStatus("Gagal memutar suara: " + e.getMessage());
             updateNotification("Gagal memutar suara");
             finishJob();
@@ -321,106 +310,4 @@ public class LiveReaderService extends Service {
     }
 
     private void finishJob() {
-        if (destroyed || !speaking) return;
-
-        Job finished = currentJob;
-
-        currentJob = null;
-        speaking = false;
-
-        long delay = finished == null
-                ? 0
-                : TtsConfig.delay(this, finished.key);
-
-        handler.postDelayed(this::speakNext, Math.max(0, delay));
-    }
-
-    private void disconnect() {
-        try {
-            if (liveClient != null) {
-                liveClient.disconnect();
-            }
-        } catch (Exception e) {
-            Log.e("PIW_TTS", "Disconnect error", e);
-        }
-
-        liveClient = null;
-        currentUsername = "";
-        queue.clear();
-
-        if (arboEngine != null) {
-            arboEngine.stop();
-        }
-
-        currentJob = null;
-        speaking = false;
-    }
-
-    private void sendStatus(String message) {
-        Intent intent = new Intent(ACTION_STATUS);
-        intent.setPackage(getPackageName());
-        intent.putExtra("status", message);
-        sendBroadcast(intent);
-    }
-
-    private void createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = new NotificationChannel(
-                    CHANNEL,
-                    "PIW TTS",
-                    NotificationManager.IMPORTANCE_LOW
-            );
-
-            NotificationManager manager =
-                    getSystemService(NotificationManager.class);
-
-            if (manager != null) {
-                manager.createNotificationChannel(channel);
-            }
-        }
-    }
-
-    private Notification notification(String text) {
-        Notification.Builder builder =
-                Build.VERSION.SDK_INT >= 26
-                        ? new Notification.Builder(this, CHANNEL)
-                        : new Notification.Builder(this);
-
-        return builder
-                .setContentTitle("PIW TTS")
-                .setContentText(text)
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setOngoing(true)
-                .build();
-    }
-
-    private void updateNotification(String message) {
-        NotificationManager manager =
-                (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-
-        if (manager != null) {
-            manager.notify(NOTIFICATION_ID, notification(message));
-        }
-    }
-
-    @Override
-    public void onDestroy() {
-        destroyed = true;
-        handler.removeCallbacksAndMessages(null);
-
-        disconnect();
-
-        if (arboEngine != null) {
-            arboEngine.release();
-            arboEngine = null;
-        }
-
-        stopForeground(true);
-        super.onDestroy();
-    }
-
-    @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
-}
+        if (destroyed
