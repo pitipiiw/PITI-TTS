@@ -60,11 +60,11 @@ jobs:
           npm pack onnxruntime-web@1.20.1
           tar -xzf onnxruntime-web-1.20.1.tgz
 
-          cp package/dist/ort.all.min.js \
-            "$GITHUB_WORKSPACE/app/src/main/assets/arbotts/ort/ort.all.min.js"
+          DIR="$GITHUB_WORKSPACE/app/src/main/assets/arbotts/ort"
 
-          cp package/dist/ort-wasm-simd-threaded.wasm \
-            "$GITHUB_WORKSPACE/app/src/main/assets/arbotts/ort/ort-wasm-simd-threaded.wasm"
+          cp package/dist/ort.wasm.min.js "$DIR/ort.wasm.min.js"
+          cp package/dist/ort-wasm-simd-threaded.wasm "$DIR/ort-wasm-simd-threaded.wasm"
+          cp package/dist/ort-wasm-simd-threaded.mjs "$DIR/ort-wasm-simd-threaded.mjs"
 
       - name: Build APK
         run: gradle --no-daemon assembleDebug
