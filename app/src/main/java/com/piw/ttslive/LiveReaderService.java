@@ -20,6 +20,9 @@ public class LiveReaderService extends Service {
     public static final String ACTION_PREVIEW =
             "com.piw.ttslive.PREVIEW";
 
+    public static final String ACTION_STOP =
+            "com.piw.ttslive.STOP";
+
     public static final String ACTION_STATUS =
             "com.piw.ttslive.STATUS";
 
@@ -28,8 +31,9 @@ public class LiveReaderService extends Service {
 
     private LiveClient liveClient;
 
-    private boolean piperReady = false;
-    private boolean speaking = false;
+    private volatile boolean piperReady = false;
+    private volatile boolean speaking = false;
+    private volatile boolean destroyed = false;
 
     private String currentUsername = "";
 
@@ -77,19 +81,24 @@ public class LiveReaderService extends Service {
                             boolean success,
                             String message
                     ) {
+                        handler.post(() -> {
 
-                        piperReady = success;
+                            if (destroyed) return;
 
-                        sendStatus(message);
+                            piperReady = success;
 
-                        if (success) {
-                            speakNext();
-                        }
+                            sendStatus(message);
+
+                            if (success) {
+                                speakNext();
+                            }
+                        });
                     }
 
                     @Override
                     public void onFinished() {
-                        finishJob();
+                        // Penyelesaian suara ditangani
+                        // oleh callback speak().
                     }
                 }
         );
@@ -108,6 +117,24 @@ public class LiveReaderService extends Service {
 
         String action = intent.getAction();
 
+        if (ACTION_STOP.equals(action)) {
+
+            disconnect();
+            stopForeground(true);
+            stopSelf();
+
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_START.equals(action)
+                || ACTION_PREVIEW.equals(action)) {
+
+            startForeground(
+                    NOTIFICATION_ID,
+                    notification("PIW TTS sedang berjalan")
+            );
+        }
+
         if (ACTION_START.equals(action)) {
 
             String username =
@@ -115,6 +142,7 @@ public class LiveReaderService extends Service {
 
             if (username == null || username.trim().isEmpty()) {
                 sendStatus("Username TikTok belum diisi");
+                stopForeground(true);
                 stopSelf();
                 return START_NOT_STICKY;
             }
@@ -129,10 +157,14 @@ public class LiveReaderService extends Service {
             String text = intent.getStringExtra("text");
 
             if (text != null && !text.trim().isEmpty()) {
+
                 enqueue(
                         text,
                         key == null ? "comment" : key
                 );
+
+            } else {
+                sendStatus("Teks preview kosong");
             }
         }
 
@@ -150,12 +182,13 @@ public class LiveReaderService extends Service {
 
         currentUsername = username;
 
-        startForeground(
-                NOTIFICATION_ID,
-                notification("Menghubungkan ke @" + username)
+        updateNotification(
+                "Menghubungkan ke @" + username
         );
 
-        sendStatus("Menghubungkan ke @" + username);
+        sendStatus(
+                "Menghubungkan ke @" + username
+        );
 
         try {
 
@@ -172,6 +205,7 @@ public class LiveReaderService extends Service {
                             sendStatus(
                                     "TERHUBUNG • @" + username
                             );
+
                         });
 
                     })
@@ -351,6 +385,8 @@ public class LiveReaderService extends Service {
 
         handler.post(() -> {
 
+            if (destroyed) return;
+
             queue.offer(new Job(text, key));
 
             speakNext();
@@ -360,7 +396,7 @@ public class LiveReaderService extends Service {
 
     private void speakNext() {
 
-        if (!piperReady || speaking) {
+        if (destroyed || !piperReady || speaking) {
             return;
         }
 
@@ -376,29 +412,49 @@ public class LiveReaderService extends Service {
         float speed = TtsConfig.rate(this, job.key);
         float volume = TtsConfig.volume(this, job.key);
 
-        PiperTtsEngine.speak(
-                job.text,
-                speed,
-                volume,
+        try {
 
-                new PiperTtsEngine.Callback() {
+            PiperTtsEngine.speak(
+                    job.text,
+                    speed,
+                    volume,
 
-                    @Override
-                    public void onReady(
-                            boolean success,
-                            String message
-                    ) {
+                    new PiperTtsEngine.Callback() {
+
+                        @Override
+                        public void onReady(
+                                boolean success,
+                                String message
+                        ) {
+                            if (!success) {
+                                handler.post(() -> {
+                                    sendStatus(message);
+                                });
+                            }
+                        }
+
+                        @Override
+                        public void onFinished() {
+                            handler.post(() -> finishJob());
+                        }
                     }
+            );
 
-                    @Override
-                    public void onFinished() {
-                        finishJob();
-                    }
-                }
-        );
+        } catch (Exception e) {
+
+            Log.e(
+                    "PIW_TTS",
+                    "TTS playback error",
+                    e
+            );
+
+            finishJob();
+        }
     }
 
     private void finishJob() {
+
+        if (destroyed) return;
 
         Job finished = currentJob;
 
@@ -465,8 +521,12 @@ public class LiveReaderService extends Service {
                             NotificationManager.IMPORTANCE_LOW
                     );
 
-            getSystemService(NotificationManager.class)
-                    .createNotificationChannel(channel);
+            NotificationManager manager =
+                    getSystemService(NotificationManager.class);
+
+            if (manager != null) {
+                manager.createNotificationChannel(channel);
+            }
         }
     }
 
@@ -493,20 +553,27 @@ public class LiveReaderService extends Service {
                 (NotificationManager)
                         getSystemService(NOTIFICATION_SERVICE);
 
-        manager.notify(
-                NOTIFICATION_ID,
-                notification(message)
-        );
+        if (manager != null) {
+
+            manager.notify(
+                    NOTIFICATION_ID,
+                    notification(message)
+            );
+        }
     }
 
     @Override
     public void onDestroy() {
 
-        disconnect();
+        destroyed = true;
 
         handler.removeCallbacksAndMessages(null);
 
+        disconnect();
+
         PiperTtsEngine.release();
+
+        stopForeground(true);
 
         super.onDestroy();
     }
