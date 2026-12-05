@@ -15,6 +15,7 @@ public class PiperTtsEngine {
 
     private static OfflineTts engine;
     private static MediaPlayer player;
+
     private static final ExecutorService executor =
             Executors.newSingleThreadExecutor();
 
@@ -37,24 +38,17 @@ public class PiperTtsEngine {
             try {
                 File dir = new File(modelPath);
 
-                File model = new File(
-                        dir, "id_ID-news_tts-medium.onnx"
-                );
+                File model = new File(dir,
+                        "id_ID-news_tts-medium.onnx");
 
-                File tokens = new File(
-                        dir, "tokens.txt"
-                );
+                File tokens = new File(dir, "tokens.txt");
 
-                File espeak = new File(
-                        dir, "espeak-ng-data"
-                );
+                File espeak = new File(dir, "espeak-ng-data");
 
                 if (!model.exists()
                         || !tokens.exists()
                         || !espeak.exists()) {
-                    throw new Exception(
-                            "Model Piper belum lengkap"
-                    );
+                    throw new Exception("Model Piper belum lengkap");
                 }
 
                 OfflineTtsVitsModelConfig vits =
@@ -77,23 +71,32 @@ public class PiperTtsEngine {
                 config.setModel(modelConfig);
                 config.setMaxNumSentences(1);
 
-                engine = new OfflineTts(config);
+                // CONSTRUCTOR YANG BENAR
+                engine = new OfflineTts(null, config);
 
                 audioFile = new File(
                         context.getCacheDir(),
                         "piw_voice.wav"
                 );
 
-                main.post(() -> callback.onReady(
-                        true,
-                        "Piper Indonesia siap"
-                ));
+                main.post(() -> {
+                    if (callback != null) {
+                        callback.onReady(
+                                true,
+                                "Piper Indonesia siap"
+                        );
+                    }
+                });
 
             } catch (Exception e) {
-                main.post(() -> callback.onReady(
-                        false,
-                        "Piper gagal: " + e.getMessage()
-                ));
+                main.post(() -> {
+                    if (callback != null) {
+                        callback.onReady(
+                                false,
+                                "Piper gagal: " + e.getMessage()
+                        );
+                    }
+                });
             }
         });
     }
@@ -104,8 +107,8 @@ public class PiperTtsEngine {
             float volume,
             Callback callback
     ) {
-        if (engine == null || text == null ||
-                text.trim().isEmpty()) {
+        if (engine == null || text == null
+                || text.trim().isEmpty()) {
             return;
         }
 
@@ -131,9 +134,11 @@ public class PiperTtsEngine {
                     try {
                         if (player != null) {
                             player.release();
+                            player = null;
                         }
 
                         player = new MediaPlayer();
+
                         player.setDataSource(
                                 audioFile.getAbsolutePath()
                         );
@@ -149,11 +154,12 @@ public class PiperTtsEngine {
                             }
                         });
 
-                        player.prepareAsync();
-
+                        // PASANG LISTENER SEBELUM prepareAsync
                         player.setOnPreparedListener(
                                 MediaPlayer::start
                         );
+
+                        player.prepareAsync();
 
                     } catch (Exception e) {
                         if (callback != null) {
