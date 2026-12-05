@@ -2,21 +2,17 @@ package com.piw.ttslive;
 
 import android.app.*;
 import android.content.Intent;
-import android.media.AudioAttributes;
 import android.os.*;
-import android.speech.tts.TextToSpeech;
-import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
 
 import io.github.jwdeveloper.tiktok.client.TikTokLive;
 import io.github.jwdeveloper.tiktok.api.live.LiveClient;
 
-import java.util.Locale;
+import java.io.File;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
-public class LiveReaderService extends Service
-        implements TextToSpeech.OnInitListener {
+public class LiveReaderService extends Service {
 
     public static final String ACTION_START =
             "com.piw.ttslive.START";
@@ -30,11 +26,10 @@ public class LiveReaderService extends Service
     private static final String CHANNEL = "piw_live_reader";
     private static final int NOTIFICATION_ID = 2026;
 
-    private TextToSpeech tts;
     private LiveClient liveClient;
 
-    private volatile boolean ttsReady = false;
-    private volatile boolean speaking = false;
+    private boolean piperReady = false;
+    private boolean speaking = false;
 
     private String currentUsername = "";
 
@@ -61,11 +56,51 @@ public class LiveReaderService extends Service
         super.onCreate();
 
         createChannel();
-        tts = new TextToSpeech(this, this);
+        initializePiper();
+    }
+
+    private void initializePiper() {
+
+        File modelDirectory = new File(
+                getFilesDir(),
+                "piper"
+        );
+
+        PiperTtsEngine.initialize(
+                getApplicationContext(),
+                modelDirectory.getAbsolutePath(),
+
+                new PiperTtsEngine.Callback() {
+
+                    @Override
+                    public void onReady(
+                            boolean success,
+                            String message
+                    ) {
+
+                        piperReady = success;
+
+                        sendStatus(message);
+
+                        if (success) {
+                            speakNext();
+                        }
+                    }
+
+                    @Override
+                    public void onFinished() {
+                        finishJob();
+                    }
+                }
+        );
     }
 
     @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
+    public int onStartCommand(
+            Intent intent,
+            int flags,
+            int startId
+    ) {
 
         if (intent == null) {
             return START_NOT_STICKY;
@@ -85,6 +120,7 @@ public class LiveReaderService extends Service
             }
 
             username = username.trim().replace("@", "");
+
             connect(username);
 
         } else if (ACTION_PREVIEW.equals(action)) {
@@ -93,7 +129,10 @@ public class LiveReaderService extends Service
             String text = intent.getStringExtra("text");
 
             if (text != null && !text.trim().isEmpty()) {
-                enqueue(text, key == null ? "comment" : key);
+                enqueue(
+                        text,
+                        key == null ? "comment" : key
+                );
             }
         }
 
@@ -108,6 +147,7 @@ public class LiveReaderService extends Service
         }
 
         disconnect();
+
         currentUsername = username;
 
         startForeground(
@@ -124,6 +164,7 @@ public class LiveReaderService extends Service
                     .onConnected((client, event) -> {
 
                         handler.post(() -> {
+
                             updateNotification(
                                     "Terhubung ke @" + username
                             );
@@ -283,7 +324,6 @@ public class LiveReaderService extends Service
             return;
         }
 
-        // Filter kata kasar pada komentar LIVE
         if ("comment".equals(key)) {
             comment = TtsConfig.filterText(this, comment);
         }
@@ -310,14 +350,17 @@ public class LiveReaderService extends Service
     private void enqueue(String text, String key) {
 
         handler.post(() -> {
+
             queue.offer(new Job(text, key));
+
             speakNext();
+
         });
     }
 
     private void speakNext() {
 
-        if (!ttsReady || speaking || tts == null) {
+        if (!piperReady || speaking) {
             return;
         }
 
@@ -330,103 +373,29 @@ public class LiveReaderService extends Service
         speaking = true;
         currentJob = job;
 
-        try {
+        float speed = TtsConfig.rate(this, job.key);
+        float volume = TtsConfig.volume(this, job.key);
 
-            float rate = TtsConfig.rate(this, job.key);
-            float volume = TtsConfig.volume(this, job.key);
+        PiperTtsEngine.speak(
+                job.text,
+                speed,
+                volume,
 
-            rate = Math.max(0.5f, Math.min(2.0f, rate));
-            volume = Math.max(0.0f, Math.min(1.0f, volume));
-
-            tts.setSpeechRate(rate);
-
-            Bundle params = new Bundle();
-
-            params.putFloat(
-                    TextToSpeech.Engine.KEY_PARAM_VOLUME,
-                    volume
-            );
-
-            String id = "piw-" + System.nanoTime();
-
-            int result = tts.speak(
-                    job.text,
-                    TextToSpeech.QUEUE_FLUSH,
-                    params,
-                    id
-            );
-
-            if (result == TextToSpeech.ERROR) {
-                finishJob();
-            }
-
-        } catch (Exception e) {
-
-            Log.e("PIW_TTS", "Speech error", e);
-            finishJob();
-        }
-    }
-
-    @Override
-    public void onInit(int result) {
-
-        if (result != TextToSpeech.SUCCESS) {
-
-            ttsReady = false;
-            sendStatus("Mesin TTS Android gagal dimulai");
-            return;
-        }
-
-        int languageResult =
-                tts.setLanguage(new Locale("id", "ID"));
-
-        if (languageResult == TextToSpeech.LANG_MISSING_DATA
-                || languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-
-            ttsReady = false;
-
-            sendStatus(
-                    "Bahasa Indonesia belum tersedia di mesin TTS HP"
-            );
-
-            return;
-        }
-
-        tts.setAudioAttributes(
-                new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(
-                                AudioAttributes.CONTENT_TYPE_SPEECH
-                        )
-                        .build()
-        );
-
-        tts.setOnUtteranceProgressListener(
-                new UtteranceProgressListener() {
+                new PiperTtsEngine.Callback() {
 
                     @Override
-                    public void onStart(String id) {
+                    public void onReady(
+                            boolean success,
+                            String message
+                    ) {
                     }
 
                     @Override
-                    public void onDone(String id) {
-                        handler.post(
-                                LiveReaderService.this::finishJob
-                        );
-                    }
-
-                    @Override
-                    public void onError(String id) {
-                        handler.post(
-                                LiveReaderService.this::finishJob
-                        );
+                    public void onFinished() {
+                        finishJob();
                     }
                 }
         );
-
-        ttsReady = true;
-        sendStatus("Mesin suara siap");
-        speakNext();
     }
 
     private void finishJob() {
@@ -449,11 +418,18 @@ public class LiveReaderService extends Service
     private void disconnect() {
 
         try {
+
             if (liveClient != null) {
                 liveClient.disconnect();
             }
+
         } catch (Exception e) {
-            Log.e("PIW_TTS", "Disconnect error", e);
+
+            Log.e(
+                    "PIW_TTS",
+                    "Disconnect error",
+                    e
+            );
         }
 
         liveClient = null;
@@ -461,9 +437,7 @@ public class LiveReaderService extends Service
 
         queue.clear();
 
-        if (tts != null) {
-            tts.stop();
-        }
+        PiperTtsEngine.stop();
 
         currentJob = null;
         speaking = false;
@@ -472,7 +446,9 @@ public class LiveReaderService extends Service
     private void sendStatus(String message) {
 
         Intent intent = new Intent(ACTION_STATUS);
+
         intent.setPackage(getPackageName());
+
         intent.putExtra("status", message);
 
         sendBroadcast(intent);
@@ -527,13 +503,10 @@ public class LiveReaderService extends Service
     public void onDestroy() {
 
         disconnect();
+
         handler.removeCallbacksAndMessages(null);
 
-        if (tts != null) {
-            tts.stop();
-            tts.shutdown();
-            tts = null;
-        }
+        PiperTtsEngine.release();
 
         super.onDestroy();
     }
