@@ -79,7 +79,6 @@ public class LiveReaderService extends Service {
                     arboReady = false;
 
                     String error = "TTS gagal: " + message;
-
                     Log.e("PIW_TTS", error);
                     sendStatus(error);
                     updateNotification(error);
@@ -247,8 +246,6 @@ public class LiveReaderService extends Service {
             }
 
         } else if ("gift".equals(key)) {
-
-            // Sebut username dan nama item gift yang sebenarnya.
             if (gift != null && !gift.trim().isEmpty()) {
                 enqueue(user + " mengirim " + gift.trim(), key);
             }
@@ -310,4 +307,109 @@ public class LiveReaderService extends Service {
     }
 
     private void finishJob() {
-        if (destroyed
+        if (destroyed || !speaking) return;
+
+        Job finished = currentJob;
+
+        currentJob = null;
+        speaking = false;
+
+        long delay = finished == null
+                ? 0
+                : TtsConfig.delay(this, finished.key);
+
+        handler.postDelayed(
+                this::speakNext,
+                Math.max(0, delay)
+        );
+    }
+
+    private void disconnect() {
+        try {
+            if (liveClient != null) {
+                liveClient.disconnect();
+            }
+        } catch (Exception e) {
+            Log.e("PIW_TTS", "Disconnect error", e);
+        }
+
+        liveClient = null;
+        currentUsername = "";
+        queue.clear();
+
+        if (arboEngine != null) {
+            arboEngine.stop();
+        }
+
+        currentJob = null;
+        speaking = false;
+    }
+
+    private void sendStatus(String message) {
+        Intent intent = new Intent(ACTION_STATUS);
+        intent.setPackage(getPackageName());
+        intent.putExtra("status", message);
+        sendBroadcast(intent);
+    }
+
+    private void createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL,
+                    "PIW TTS",
+                    NotificationManager.IMPORTANCE_LOW
+            );
+
+            NotificationManager manager =
+                    getSystemService(NotificationManager.class);
+
+            if (manager != null) {
+                manager.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private Notification notification(String text) {
+        Notification.Builder builder =
+                Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(this, CHANNEL)
+                        : new Notification.Builder(this);
+
+        return builder
+                .setContentTitle("PIW TTS")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setOngoing(true)
+                .build();
+    }
+
+    private void updateNotification(String message) {
+        NotificationManager manager =
+                (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+
+        if (manager != null) {
+            manager.notify(NOTIFICATION_ID, notification(message));
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        destroyed = true;
+        handler.removeCallbacksAndMessages(null);
+
+        disconnect();
+
+        if (arboEngine != null) {
+            arboEngine.release();
+            arboEngine = null;
+        }
+
+        stopForeground(true);
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}
