@@ -20,12 +20,12 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: "8.11.1"
 
       - name: Install Android SDK
         run: |
@@ -33,31 +33,39 @@ jobs:
           yes | "$SDKMANAGER" --licenses
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Download ArboTTS Web Engine
+      - name: Download ArboTTS Engine
         run: |
-          mkdir -p app/src/main/assets/arbotts/models
+          set -e
 
           BASE="https://raw.githubusercontent.com/ARBO-TEAM/arbotts-demo/main"
+          DIR="app/src/main/assets/arbotts"
+
+          mkdir -p "$DIR/models" "$DIR/ort"
 
           for FILE in app.js g2p.js dsp.js en_dict.js wav.js; do
-            curl -fL "$BASE/$FILE" \
-              -o "app/src/main/assets/arbotts/$FILE"
+            curl -fL "$BASE/$FILE" -o "$DIR/$FILE"
           done
 
-          curl -fL "$BASE/index.html" \
-            -o app/src/main/assets/arbotts/index.html
-
-          curl -fL "$BASE/styles.css" \
-            -o app/src/main/assets/arbotts/styles.css
-
-          curl -fL "$BASE/ui.js" \
-            -o app/src/main/assets/arbotts/ui.js
-
           curl -fL "$BASE/models/arbo_paradee_8m.onnx" \
-            -o app/src/main/assets/arbotts/models/arbo_paradee_8m.onnx
+            -o "$DIR/models/arbo_paradee_8m.onnx"
 
           curl -fL "$BASE/models/vocab.json" \
-            -o app/src/main/assets/arbotts/models/vocab.json
+            -o "$DIR/models/vocab.json"
+
+      - name: Download ONNX Runtime Web
+        run: |
+          set -e
+          mkdir -p /tmp/ort
+          cd /tmp/ort
+
+          npm pack onnxruntime-web@1.20.1
+          tar -xzf onnxruntime-web-1.20.1.tgz
+
+          cp package/dist/ort.all.min.js \
+            "$GITHUB_WORKSPACE/app/src/main/assets/arbotts/ort/ort.all.min.js"
+
+          cp package/dist/ort-wasm-simd.wasm \
+            "$GITHUB_WORKSPACE/app/src/main/assets/arbotts/ort/ort-wasm-simd.wasm"
 
       - name: Build APK
         run: gradle --no-daemon assembleDebug
