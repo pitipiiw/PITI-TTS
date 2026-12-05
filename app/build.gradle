@@ -26,4 +26,6 @@ dependencies {
     implementation 'com.github.jwdeveloper.TikTok-Live-Java:Client:1.13.1-Release'
 
     implementation 'com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.5'
+
+    implementation 'org.apache.commons:commons-compress:1.27.1'
 }
