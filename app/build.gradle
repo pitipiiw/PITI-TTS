@@ -1,15 +1,19 @@
-plugins { id 'com.android.application' }
+plugins {
+    id 'com.android.application'
+}
 
 android {
     namespace 'com.piw.ttslive'
     compileSdk 35
+
     defaultConfig {
         applicationId 'com.piw.ttslive'
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName '1.1.0'
+        versionCode 4
+        versionName '1.2.0'
     }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -17,5 +21,6 @@ android {
 }
 
 dependencies {
+    implementation 'androidx.core:core:1.15.0'
     implementation 'com.github.jwdeveloper.TikTok-Live-Java:Client:1.13.1-Release'
 }
