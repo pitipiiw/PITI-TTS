@@ -13,5 +13,6 @@
         </activity>
         <service android:name=".LiveReaderService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".FloatingService" android:exported="false"/>
+        <uses-permission android:name="android.permission.INTERNET" />
     </application>
 </manifest>
