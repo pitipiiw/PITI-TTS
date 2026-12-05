@@ -1,12 +1,21 @@
-const WebSocket = require("ws");
-const { WebcastPushConnection } = require("tiktok-live-connector");
+import { WebSocketServer, WebSocket } from "ws";
+import {
+    TikTokLiveConnection,
+    WebcastEvent,
+    ControlEvent
+} from "tiktok-live-connector";
 
 const PORT = process.env.PORT || 8080;
-const wss = new WebSocket.Server({ port: PORT });
+
+const wss = new WebSocketServer({
+    host: "0.0.0.0",
+    port: PORT
+});
 
 let liveConnection = null;
+let currentUsername = "";
 
-function broadcast(data) {
+function sendToAll(data) {
     const message = JSON.stringify(data);
 
     wss.clients.forEach(client => {
@@ -16,75 +25,140 @@ function broadcast(data) {
     });
 }
 
+function sendStatus(message) {
+    sendToAll({
+        type: "status",
+        message
+    });
+}
+
+async function disconnectLive() {
+    if (liveConnection) {
+        try {
+            await liveConnection.disconnect();
+        } catch (error) {
+            console.error("Disconnect error:", error.message);
+        }
+
+        liveConnection = null;
+        currentUsername = "";
+    }
+}
+
+async function connectLive(username) {
+    username = String(username || "")
+        .replace("@", "")
+        .trim();
+
+    if (!username) {
+        sendStatus("Username TikTok belum diisi");
+        return;
+    }
+
+    await disconnectLive();
+
+    currentUsername = username;
+
+    const connection = new TikTokLiveConnection(username, {
+        enableExtendedGiftInfo: true
+    });
+
+    liveConnection = connection;
+
+    connection.on(ControlEvent.ERROR, ({ info, exception }) => {
+        console.error("TikTok error:", info, exception);
+        sendStatus("Error koneksi TikTok: " + (info || "Unknown error"));
+    });
+
+    connection.on(WebcastEvent.CHAT, event => {
+        sendToAll({
+            type: "comment",
+            username:
+                event.user?.nickname ||
+                event.user?.displayId ||
+                "Viewer",
+            comment: event.content || ""
+        });
+    });
+
+    connection.on(WebcastEvent.GIFT, event => {
+        if (
+            event.gift?.type === 1 &&
+            event.repeatEnd !== 1
+        ) {
+            return;
+        }
+
+        sendToAll({
+            type: "gift",
+            username:
+                event.user?.nickname ||
+                event.user?.displayId ||
+                "Viewer",
+            gift: event.gift?.name || ""
+        });
+    });
+
+    connection.on(WebcastEvent.MEMBER, event => {
+        sendToAll({
+            type: "join",
+            username:
+                event.user?.nickname ||
+                event.user?.displayId ||
+                "Viewer"
+        });
+    });
+
+    connection.on(WebcastEvent.FOLLOW, event => {
+        sendToAll({
+            type: "follow",
+            username:
+                event.user?.nickname ||
+                event.user?.displayId ||
+                "Viewer"
+        });
+    });
+
+    try {
+        const state = await connection.connect();
+
+        if (liveConnection === connection) {
+            sendStatus(
+                "Terhubung ke TikTok LIVE: @" + username
+            );
+
+            console.log("Connected to room:", state.roomId);
+        }
+    } catch (error) {
+        console.error("Connection failed:", error);
+
+        if (liveConnection === connection) {
+            liveConnection = null;
+            currentUsername = "";
+        }
+
+        sendStatus("Gagal terhubung: " + error.message);
+    }
+}
+
 wss.on("connection", socket => {
-    console.log("PIW TTS Android terhubung");
+    console.log("Android PIW TTS terhubung");
 
     socket.on("message", async raw => {
         try {
             const data = JSON.parse(raw.toString());
 
             if (data.action === "connect") {
-                const username = data.username.replace("@", "").trim();
-
-                if (!username) return;
-
-                if (liveConnection) {
-                    await liveConnection.disconnect();
-                }
-
-                liveConnection = new WebcastPushConnection(username);
-
-                liveConnection.on("chat", event => {
-                    broadcast({
-                        type: "comment",
-                        username: event.nickname || event.uniqueId,
-                        comment: event.comment || ""
-                    });
-                });
-
-                liveConnection.on("gift", event => {
-                    broadcast({
-                        type: "gift",
-                        username: event.nickname || event.uniqueId,
-                        gift: event.giftName || ""
-                    });
-                });
-
-                liveConnection.on("member", event => {
-                    broadcast({
-                        type: "join",
-                        username: event.nickname || event.uniqueId
-                    });
-                });
-
-                liveConnection.on("follow", event => {
-                    broadcast({
-                        type: "follow",
-                        username: event.nickname || event.uniqueId
-                    });
-                });
-
-                try {
-                    await liveConnection.connect();
-                    socket.send(JSON.stringify({
-                        type: "status",
-                        message: "TikTok LIVE terhubung"
-                    }));
-                } catch (error) {
-                    socket.send(JSON.stringify({
-                        type: "error",
-                        message: error.message
-                    }));
-                }
+                await connectLive(data.username);
             }
 
-            if (data.action === "disconnect" && liveConnection) {
-                await liveConnection.disconnect();
-                liveConnection = null;
+            if (data.action === "disconnect") {
+                await disconnectLive();
+                sendStatus("Koneksi TikTok dihentikan");
             }
 
         } catch (error) {
-            console.error(error);
+            console.error("Message error:", error);
         }
     });
 
@@ -93,4 +167,4 @@ wss.on("connection", socket => {
     });
 });
 
-console.log("PIW TTS Server berjalan di port " + PORT);
+console.log("PIW TTS Server berjalan pada port " + PORT);
