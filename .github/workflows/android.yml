@@ -1,4 +1,4 @@
-name: PIWTTS
+name: Build PIW TTS APK
 
 on:
   workflow_dispatch:
@@ -36,7 +36,6 @@ jobs:
       - name: Download ArboTTS Engine
         run: |
           set -e
-
           BASE="https://raw.githubusercontent.com/ARBO-TEAM/arbotts-demo/main"
           DIR="app/src/main/assets/arbotts"
 
@@ -64,8 +63,8 @@ jobs:
           cp package/dist/ort.all.min.js \
             "$GITHUB_WORKSPACE/app/src/main/assets/arbotts/ort/ort.all.min.js"
 
-          cp package/dist/ort-wasm-simd.wasm \
-            "$GITHUB_WORKSPACE/app/src/main/assets/arbotts/ort/ort-wasm-simd.wasm"
+          cp package/dist/ort-wasm-simd-threaded.wasm \
+            "$GITHUB_WORKSPACE/app/src/main/assets/arbotts/ort/ort-wasm-simd-threaded.wasm"
 
       - name: Build APK
         run: gradle --no-daemon assembleDebug
@@ -73,5 +72,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: PIWTTS-apk
+          name: PIW-TTS-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
