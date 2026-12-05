@@ -61,7 +61,6 @@ public class LiveReaderService extends Service
         super.onCreate();
 
         createChannel();
-
         tts = new TextToSpeech(this, this);
     }
 
@@ -86,16 +85,12 @@ public class LiveReaderService extends Service
             }
 
             username = username.trim().replace("@", "");
-
             connect(username);
 
         } else if (ACTION_PREVIEW.equals(action)) {
 
-            String key =
-                    intent.getStringExtra("feature");
-
-            String text =
-                    intent.getStringExtra("text");
+            String key = intent.getStringExtra("feature");
+            String text = intent.getStringExtra("text");
 
             if (text != null && !text.trim().isEmpty()) {
                 enqueue(text, key == null ? "comment" : key);
@@ -113,7 +108,6 @@ public class LiveReaderService extends Service
         }
 
         disconnect();
-
         currentUsername = username;
 
         startForeground(
@@ -289,16 +283,19 @@ public class LiveReaderService extends Service
             return;
         }
 
-        String template =
-                TtsConfig.template(this, key);
+        // Filter kata kasar pada komentar LIVE
+        if ("comment".equals(key)) {
+            comment = TtsConfig.filterText(this, comment);
+        }
 
-        String rendered =
-                TtsConfig.render(
-                        template,
-                        user,
-                        comment,
-                        gift
-                ).trim();
+        String template = TtsConfig.template(this, key);
+
+        String rendered = TtsConfig.render(
+                template,
+                user,
+                comment,
+                gift
+        ).trim();
 
         if (!rendered.isEmpty()) {
             enqueue(rendered, key);
@@ -313,11 +310,8 @@ public class LiveReaderService extends Service
     private void enqueue(String text, String key) {
 
         handler.post(() -> {
-
             queue.offer(new Job(text, key));
-
             speakNext();
-
         });
     }
 
@@ -368,12 +362,7 @@ public class LiveReaderService extends Service
 
         } catch (Exception e) {
 
-            Log.e(
-                    "PIW_TTS",
-                    "Speech error",
-                    e
-            );
-
+            Log.e("PIW_TTS", "Speech error", e);
             finishJob();
         }
     }
@@ -384,11 +373,7 @@ public class LiveReaderService extends Service
         if (result != TextToSpeech.SUCCESS) {
 
             ttsReady = false;
-
-            sendStatus(
-                    "Mesin TTS Android gagal dimulai"
-            );
-
+            sendStatus("Mesin TTS Android gagal dimulai");
             return;
         }
 
@@ -440,9 +425,7 @@ public class LiveReaderService extends Service
         );
 
         ttsReady = true;
-
         sendStatus("Mesin suara siap");
-
         speakNext();
     }
 
@@ -466,18 +449,11 @@ public class LiveReaderService extends Service
     private void disconnect() {
 
         try {
-
             if (liveClient != null) {
                 liveClient.disconnect();
             }
-
         } catch (Exception e) {
-
-            Log.e(
-                    "PIW_TTS",
-                    "Disconnect error",
-                    e
-            );
+            Log.e("PIW_TTS", "Disconnect error", e);
         }
 
         liveClient = null;
@@ -496,9 +472,7 @@ public class LiveReaderService extends Service
     private void sendStatus(String message) {
 
         Intent intent = new Intent(ACTION_STATUS);
-
         intent.setPackage(getPackageName());
-
         intent.putExtra("status", message);
 
         sendBroadcast(intent);
@@ -553,7 +527,6 @@ public class LiveReaderService extends Service
     public void onDestroy() {
 
         disconnect();
-
         handler.removeCallbacksAndMessages(null);
 
         if (tts != null) {
@@ -566,7 +539,7 @@ public class LiveReaderService extends Service
     }
 
     @Override
-    public android.os.IBinder onBind(Intent intent) {
+    public IBinder onBind(Intent intent) {
         return null;
     }
 }
