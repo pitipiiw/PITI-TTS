@@ -8,7 +8,6 @@ import android.util.Log;
 import io.github.jwdeveloper.tiktok.client.TikTokLive;
 import io.github.jwdeveloper.tiktok.api.live.LiveClient;
 
-import java.io.File;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
@@ -30,8 +29,9 @@ public class LiveReaderService extends Service {
     private static final int NOTIFICATION_ID = 2026;
 
     private LiveClient liveClient;
+    private ArboTtsEngine arboEngine;
 
-    private volatile boolean piperReady = false;
+    private volatile boolean arboReady = false;
     private volatile boolean speaking = false;
     private volatile boolean destroyed = false;
 
@@ -60,45 +60,53 @@ public class LiveReaderService extends Service {
         super.onCreate();
 
         createChannel();
-        initializePiper();
+        initializeArboTTS();
     }
 
-    private void initializePiper() {
+    private void initializeArboTTS() {
 
-        File modelDirectory = new File(
-                getFilesDir(),
-                "piper"
+        arboEngine = new ArboTtsEngine(
+                getApplicationContext()
         );
 
-        PiperTtsEngine.initialize(
-                getApplicationContext(),
-                modelDirectory.getAbsolutePath(),
-
-                new PiperTtsEngine.Callback() {
+        arboEngine.initialize(
+                new ArboTtsEngine.Callback() {
 
                     @Override
-                    public void onReady(
-                            boolean success,
-                            String message
-                    ) {
+                    public void onReady() {
                         handler.post(() -> {
 
                             if (destroyed) return;
 
-                            piperReady = success;
+                            arboReady = true;
 
-                            sendStatus(message);
+                            sendStatus("ArboTTS siap digunakan");
 
-                            if (success) {
-                                speakNext();
+                            speakNext();
+                        });
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        handler.post(() -> {
+
+                            if (destroyed) return;
+
+                            arboReady = false;
+
+                            sendStatus(
+                                    "ArboTTS: " + message
+                            );
+
+                            if (speaking) {
+                                finishJob();
                             }
                         });
                     }
 
                     @Override
-                    public void onFinished() {
-                        // Penyelesaian suara ditangani
-                        // oleh callback speak().
+                    public void onComplete() {
+                        handler.post(() -> finishJob());
                     }
                 }
         );
@@ -205,7 +213,6 @@ public class LiveReaderService extends Service {
                             sendStatus(
                                     "TERHUBUNG • @" + username
                             );
-
                         });
 
                     })
@@ -302,7 +309,6 @@ public class LiveReaderService extends Service {
                             updateNotification(
                                     "Koneksi bermasalah"
                             );
-
                         });
 
                         Log.e(
@@ -324,7 +330,6 @@ public class LiveReaderService extends Service {
                             updateNotification(
                                     "Koneksi LIVE terputus"
                             );
-
                         });
 
                     })
@@ -390,13 +395,12 @@ public class LiveReaderService extends Service {
             queue.offer(new Job(text, key));
 
             speakNext();
-
         });
     }
 
     private void speakNext() {
 
-        if (destroyed || !piperReady || speaking) {
+        if (destroyed || !arboReady || speaking) {
             return;
         }
 
@@ -414,39 +418,21 @@ public class LiveReaderService extends Service {
 
         try {
 
-            PiperTtsEngine.speak(
+            arboEngine.speak(
                     job.text,
                     speed,
-                    volume,
-
-                    new PiperTtsEngine.Callback() {
-
-                        @Override
-                        public void onReady(
-                                boolean success,
-                                String message
-                        ) {
-                            if (!success) {
-                                handler.post(() -> {
-                                    sendStatus(message);
-                                });
-                            }
-                        }
-
-                        @Override
-                        public void onFinished() {
-                            handler.post(() -> finishJob());
-                        }
-                    }
+                    volume
             );
 
         } catch (Exception e) {
 
             Log.e(
                     "PIW_TTS",
-                    "TTS playback error",
+                    "ArboTTS playback error",
                     e
             );
+
+            sendStatus("Gagal memutar suara: " + e.getMessage());
 
             finishJob();
         }
@@ -454,7 +440,7 @@ public class LiveReaderService extends Service {
 
     private void finishJob() {
 
-        if (destroyed) return;
+        if (destroyed || !speaking) return;
 
         Job finished = currentJob;
 
@@ -493,7 +479,9 @@ public class LiveReaderService extends Service {
 
         queue.clear();
 
-        PiperTtsEngine.stop();
+        if (arboEngine != null) {
+            arboEngine.stop();
+        }
 
         currentJob = null;
         speaking = false;
@@ -502,9 +490,7 @@ public class LiveReaderService extends Service {
     private void sendStatus(String message) {
 
         Intent intent = new Intent(ACTION_STATUS);
-
         intent.setPackage(getPackageName());
-
         intent.putExtra("status", message);
 
         sendBroadcast(intent);
@@ -571,7 +557,10 @@ public class LiveReaderService extends Service {
 
         disconnect();
 
-        PiperTtsEngine.release();
+        if (arboEngine != null) {
+            arboEngine.release();
+            arboEngine = null;
+        }
 
         stopForeground(true);
 
