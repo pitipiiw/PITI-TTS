@@ -23,7 +23,9 @@ public class PiperTtsEngine {
     private static File audioFile;
     private static Context appContext;
 
-    private static boolean initializing = false;
+    private static volatile boolean initializing = false;
+    private static volatile boolean ready = false;
+    private static volatile boolean speaking = false;
 
     private static final int NOTIFICATION_ID = 3030;
     private static final String CHANNEL = "piw_piper";
@@ -50,7 +52,7 @@ public class PiperTtsEngine {
 
         appContext = context.getApplicationContext();
 
-        if (engine != null) {
+        if (ready && engine != null) {
             notifyReady(callback, true, "Piper Indonesia siap");
             return;
         }
@@ -71,14 +73,14 @@ public class PiperTtsEngine {
                 if (!modelComplete(dir)) {
                     showNotification(
                             "Menyiapkan download model Piper",
-                            0, 0, 0, true);
+                            0, 0, true);
 
                     downloadAndExtract(dir);
                 }
 
                 showNotification(
                         "Memasang mesin suara Piper",
-                        0, 0, 0, true);
+                        0, 0, true);
 
                 OfflineTtsVitsModelConfig vits =
                         new OfflineTtsVitsModelConfig();
@@ -103,11 +105,18 @@ public class PiperTtsEngine {
                 config.setModel(modelConfig);
                 config.setMaxNumSentences(1);
 
-                engine = new OfflineTts(null, config);
+                OfflineTts newEngine = new OfflineTts(null, config);
+
+                if (newEngine == null) {
+                    throw new Exception("Mesin Piper gagal dibuat");
+                }
+
+                engine = newEngine;
 
                 audioFile = new File(
                         appContext.getCacheDir(), "piw_voice.wav");
 
+                ready = true;
                 initializing = false;
 
                 cancelNotification();
@@ -115,15 +124,16 @@ public class PiperTtsEngine {
                 notifyReady(callback, true,
                         "Piper Indonesia siap digunakan");
 
-            } catch (Exception e) {
+            } catch (Throwable e) {
 
+                ready = false;
                 initializing = false;
 
                 String message = errorMessage(e);
 
                 showNotification(
-                        "Download atau pemasangan gagal: " + message,
-                        0, 0, 0, false);
+                        "Pemasangan Piper gagal: " + message,
+                        0, 0, false);
 
                 notifyReady(callback, false,
                         "Piper gagal: " + message);
@@ -187,22 +197,23 @@ public class PiperTtsEngine {
 
                     long now = System.currentTimeMillis();
 
-                    if (now - lastUpdate >= 500 || downloaded == totalBytes) {
+                    if (now - lastUpdate >= 500 ||
+                            (totalBytes > 0 && downloaded == totalBytes)) {
+
                         lastUpdate = now;
 
                         int progress = totalBytes > 0
                                 ? (int) (downloaded * 100 / totalBytes)
                                 : 0;
 
-                        String detail =
-                                formatMB(downloaded) + " MB / "
+                        String detail = formatMB(downloaded) + " MB / "
                                 + (totalBytes > 0
                                 ? formatMB(totalBytes) + " MB"
                                 : "Mengunduh");
 
                         showNotification(
                                 "Mengunduh model Piper • " + detail,
-                                progress, 100, 0, false);
+                                progress, 100, false);
                     }
                 }
             }
@@ -213,7 +224,7 @@ public class PiperTtsEngine {
 
         showNotification(
                 "Download selesai. Mengekstrak model...",
-                100, 100, 0, true);
+                100, 100, true);
 
         extractArchive(archive, staging);
 
@@ -227,7 +238,7 @@ public class PiperTtsEngine {
 
         showNotification(
                 "Memasang file suara Piper...",
-                0, 0, 0, true);
+                0, 0, true);
 
         deleteRecursive(target);
 
@@ -250,7 +261,7 @@ public class PiperTtsEngine {
 
         showNotification(
                 "Model Piper berhasil dipasang",
-                100, 100, 0, false);
+                100, 100, false);
     }
 
     private static void extractArchive(File archive, File staging)
@@ -417,65 +428,84 @@ public class PiperTtsEngine {
             String message,
             int progress,
             int max,
-            int ignored,
             boolean indeterminate) {
 
         main.post(() -> {
-            Notification.Builder builder =
-                    android.os.Build.VERSION.SDK_INT >= 26
-                            ? new Notification.Builder(appContext, CHANNEL)
-                            : new Notification.Builder(appContext);
+            try {
+                Notification.Builder builder =
+                        android.os.Build.VERSION.SDK_INT >= 26
+                                ? new Notification.Builder(appContext, CHANNEL)
+                                : new Notification.Builder(appContext);
 
-            builder.setContentTitle("PIW TTS");
-            builder.setContentText(message);
-            builder.setSmallIcon(
-                    android.R.drawable.ic_btn_speak_now);
-            builder.setOngoing(indeterminate || progress < 100);
-            builder.setOnlyAlertOnce(true);
+                builder.setContentTitle("PIW TTS");
+                builder.setContentText(message);
+                builder.setSmallIcon(
+                        android.R.drawable.ic_btn_speak_now);
+                builder.setOngoing(indeterminate || progress < 100);
+                builder.setOnlyAlertOnce(true);
 
-            if (indeterminate) {
-                builder.setProgress(0, 0, true);
-            } else if (max > 0) {
-                builder.setProgress(max, progress, false);
-            }
+                if (indeterminate) {
+                    builder.setProgress(0, 0, true);
+                } else if (max > 0) {
+                    builder.setProgress(max, progress, false);
+                }
 
-            NotificationManager manager =
-                    (NotificationManager) appContext.getSystemService(
-                            Context.NOTIFICATION_SERVICE);
+                NotificationManager manager =
+                        (NotificationManager) appContext.getSystemService(
+                                Context.NOTIFICATION_SERVICE);
 
-            manager.notify(NOTIFICATION_ID, builder.build());
+                if (manager != null) {
+                    manager.notify(NOTIFICATION_ID, builder.build());
+                }
+
+            } catch (Exception ignored) {}
         });
     }
 
     private static void cancelNotification() {
         main.post(() -> {
-            NotificationManager manager =
-                    (NotificationManager) appContext.getSystemService(
-                            Context.NOTIFICATION_SERVICE);
+            try {
+                NotificationManager manager =
+                        (NotificationManager) appContext.getSystemService(
+                                Context.NOTIFICATION_SERVICE);
 
-            manager.cancel(NOTIFICATION_ID);
+                if (manager != null) {
+                    manager.cancel(NOTIFICATION_ID);
+                }
+            } catch (Exception ignored) {}
         });
     }
 
-    private static String errorMessage(Exception e) {
-        return e.getMessage() == null
+    private static String errorMessage(Throwable e) {
+        String message = e.getMessage();
+
+        return message == null || message.trim().isEmpty()
                 ? e.getClass().getSimpleName()
-                : e.getMessage();
+                : message;
     }
 
     public static void speak(
             String text, float speed, float volume, Callback callback) {
 
         if (text == null || text.trim().isEmpty()) {
+            notifyReady(callback, false, "Teks suara kosong");
             finish(callback);
             return;
         }
 
-        if (engine == null || audioFile == null) {
+        if (!ready || engine == null || audioFile == null) {
             notifyReady(callback, false, "Mesin Piper belum siap");
             finish(callback);
             return;
         }
+
+        if (speaking) {
+            notifyReady(callback, false, "Suara sebelumnya masih diputar");
+            finish(callback);
+            return;
+        }
+
+        speaking = true;
 
         float safeSpeed = Math.max(0.5f, Math.min(2f, speed));
         float safeVolume = Math.max(0f, Math.min(1f, volume));
@@ -489,19 +519,32 @@ public class PiperTtsEngine {
 
                 GeneratedAudio audio =
                         engine.generateWithConfigAndCallback(
-                                text.trim(), generation, samples -> 1);
+                                text.trim(),
+                                generation,
+                                samples -> 1);
 
                 if (audio == null) {
                     throw new Exception("Audio tidak berhasil dibuat");
                 }
 
+                if (audioFile.exists()) {
+                    audioFile.delete();
+                }
+
                 audio.save(audioFile.getAbsolutePath());
+
+                if (!audioFile.exists() || audioFile.length() <= 44) {
+                    throw new IOException("File audio tidak valid");
+                }
 
                 main.post(() -> playAudio(safeVolume, callback));
 
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                speaking = false;
+
                 notifyReady(callback, false,
                         "Gagal membuat suara: " + errorMessage(e));
+
                 finish(callback);
             }
         });
@@ -512,39 +555,50 @@ public class PiperTtsEngine {
             releasePlayer();
 
             player = new MediaPlayer();
-            player.setDataSource(audioFile.getAbsolutePath());
-            player.setVolume(volume, volume);
 
             player.setOnCompletionListener(mp -> {
                 releasePlayer();
+                speaking = false;
                 finish(callback);
             });
 
             player.setOnErrorListener((mp, what, extra) -> {
                 releasePlayer();
+                speaking = false;
+
                 notifyReady(callback, false,
-                        "Gagal memutar audio: " + what);
+                        "Gagal memutar audio. Kode: "
+                                + what + " / " + extra);
+
                 finish(callback);
                 return true;
             });
 
             player.setOnPreparedListener(mp -> {
                 try {
+                    mp.setVolume(volume, volume);
                     mp.start();
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     releasePlayer();
+                    speaking = false;
+
                     notifyReady(callback, false,
                             "Gagal memulai audio: " + errorMessage(e));
+
                     finish(callback);
                 }
             });
 
+            player.setDataSource(audioFile.getAbsolutePath());
             player.prepareAsync();
 
-        } catch (Exception e) {
+        } catch (Throwable e) {
             releasePlayer();
+            speaking = false;
+
             notifyReady(callback, false,
                     "Gagal memutar audio: " + errorMessage(e));
+
             finish(callback);
         }
     }
@@ -556,9 +610,12 @@ public class PiperTtsEngine {
                 player.setOnErrorListener(null);
                 player.setOnPreparedListener(null);
 
-                if (player.isPlaying()) player.stop();
+                if (player.isPlaying()) {
+                    player.stop();
+                }
 
                 player.release();
+
             } catch (Exception ignored) {}
 
             player = null;
@@ -570,23 +627,32 @@ public class PiperTtsEngine {
 
         main.post(() -> {
             if (callback != null) {
-                callback.onReady(success, message);
+                try {
+                    callback.onReady(success, message);
+                } catch (Exception ignored) {}
             }
         });
     }
 
     private static void finish(Callback callback) {
         main.post(() -> {
-            if (callback != null) callback.onFinished();
+            if (callback != null) {
+                try {
+                    callback.onFinished();
+                } catch (Exception ignored) {}
+            }
         });
     }
 
     public static boolean isReady() {
-        return engine != null;
+        return ready && engine != null;
     }
 
     public static void stop() {
-        main.post(PiperTtsEngine::releasePlayer);
+        main.post(() -> {
+            releasePlayer();
+            speaking = false;
+        });
     }
 
     public static void release() {
@@ -602,6 +668,7 @@ public class PiperTtsEngine {
             }
 
             audioFile = null;
+            ready = false;
             initializing = false;
         });
     }
