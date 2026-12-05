@@ -5,13 +5,8 @@ import android.content.Intent;
 import android.os.*;
 import android.util.Log;
 
-import io.github.jwdeveloper.tiktok.client.TikTokLive;
-import io.github.jwdeveloper.tiktok.api.live.LiveClient;
-
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public class LiveReaderService extends Service {
 
@@ -24,20 +19,21 @@ public class LiveReaderService extends Service {
     private static final int NOTIFICATION_ID = 2026;
     private static final String TAG = "PIW_TTS";
 
-    private volatile LiveClient liveClient;
+    // ALAMAT SERVER CLOUDFLARE
+    private static final String SERVER_URL =
+            "wss://monitored-friendly-deutsche-approval.trycloudflare.com";
+
+    private PiwServerClient serverClient;
     private ArboTtsEngine arboEngine;
 
     private volatile boolean arboReady = false;
     private volatile boolean speaking = false;
     private volatile boolean destroyed = false;
 
-    private volatile String currentUsername = "";
+    private String currentUsername = "";
 
     private final Handler handler =
             new Handler(Looper.getMainLooper());
-
-    private final ExecutorService connectionExecutor =
-            Executors.newSingleThreadExecutor();
 
     private final Queue<Job> queue =
             new ConcurrentLinkedQueue<>();
@@ -79,10 +75,8 @@ public class LiveReaderService extends Service {
                         if (destroyed) return;
 
                         arboReady = true;
-
                         sendStatus("TTS Android siap digunakan");
                         updateNotification("TTS Android siap digunakan");
-
                         speakNext();
                     });
                 }
@@ -95,7 +89,6 @@ public class LiveReaderService extends Service {
                         arboReady = false;
 
                         String error = "TTS gagal: " + message;
-
                         Log.e(TAG, error);
 
                         sendStatus(error);
@@ -123,9 +116,7 @@ public class LiveReaderService extends Service {
             int flags,
             int startId
     ) {
-        if (intent == null) {
-            return START_NOT_STICKY;
-        }
+        if (intent == null) return START_NOT_STICKY;
 
         String action = intent.getAction();
 
@@ -154,8 +145,7 @@ public class LiveReaderService extends Service {
 
         if (ACTION_START.equals(action)) {
 
-            String username =
-                    intent.getStringExtra("username");
+            String username = intent.getStringExtra("username");
 
             if (username == null || username.trim().isEmpty()) {
                 sendStatus("Username TikTok belum diisi");
@@ -164,9 +154,7 @@ public class LiveReaderService extends Service {
                 return START_NOT_STICKY;
             }
 
-            username = username.trim().replace("@", "");
-
-            connect(username);
+            connect(username.trim().replace("@", ""));
 
         } else if (ACTION_PREVIEW.equals(action)) {
 
@@ -174,10 +162,7 @@ public class LiveReaderService extends Service {
             String text = intent.getStringExtra("text");
 
             if (text != null && !text.trim().isEmpty()) {
-                enqueue(
-                        text,
-                        key == null ? "comment" : key
-                );
+                enqueue(text, key == null ? "comment" : key);
             } else {
                 sendStatus("Teks preview kosong");
             }
@@ -186,208 +171,111 @@ public class LiveReaderService extends Service {
         return START_NOT_STICKY;
     }
 
+    // KONEKSI KE SERVER PIW TTS
     private void connect(String username) {
 
         if (username.equalsIgnoreCase(currentUsername)
-                && liveClient != null) {
+                && serverClient != null
+                && serverClient.isConnected()) {
             return;
         }
 
+        disconnect();
+
         currentUsername = username;
 
-        sendStatus("Menyiapkan koneksi @" + username);
-        updateNotification("Menyiapkan koneksi @" + username);
+        sendStatus("Menghubungkan ke server PIW TTS...");
+        updateNotification("Menghubungkan ke server...");
 
-        try {
-            connectionExecutor.execute(() -> {
+        serverClient = new PiwServerClient(
+                new PiwServerClient.Listener() {
 
+            @Override
+            public void onConnected() {
                 if (destroyed) return;
 
-                disconnectNow();
+                sendStatus("Terhubung ke server PIW TTS");
+                updateNotification("Server PIW TTS terhubung");
+            }
 
-                currentUsername = username;
+            @Override
+            public void onDisconnected() {
+                if (destroyed) return;
 
-                try {
-                    Log.i(TAG, "Memulai koneksi TikTok: " + username);
+                sendStatus("Koneksi server terputus");
+                updateNotification("Koneksi server terputus");
+            }
 
-                    LiveClient newClient =
-                            TikTokLive.newClient(username)
+            @Override
+            public void onStatus(String message) {
+                if (destroyed) return;
 
-                            .onConnected((client, event) ->
-                                    handler.post(() -> {
-                                        if (destroyed) return;
+                sendStatus(message);
+                updateNotification(message);
+            }
 
-                                        sendStatus(
-                                                "TERHUBUNG • @" + username
-                                        );
+            @Override
+            public void onError(String message) {
+                if (destroyed) return;
 
-                                        updateNotification(
-                                                "Terhubung ke @" + username
-                                        );
+                Log.e(TAG, "Server error: " + message);
+                sendStatus("Server: " + message);
+                updateNotification("Koneksi bermasalah");
+            }
 
-                                        Log.i(
-                                                TAG,
-                                                "Terhubung ke @" + username
-                                        );
-                                    })
-                            )
+            @Override
+            public void onEvent(
+                    String type,
+                    String username,
+                    String content
+            ) {
+                if (destroyed) return;
 
-                            .onComment((client, event) -> {
-                                try {
-                                    String user =
-                                            event.getUser() != null
-                                                    ? event.getUser().getProfileName()
-                                                    : "Penonton";
+                Log.i(TAG, "Event: " + type + " dari " + username);
 
-                                    String comment =
-                                            event.getText() != null
-                                                    ? event.getText().trim()
-                                                    : "";
+                if ("comment".equals(type)) {
+                    eventSpeech(
+                            "comment",
+                            username,
+                            content,
+                            ""
+                    );
 
-                                    if (!comment.isEmpty()) {
-                                        eventSpeech(
-                                                "comment",
-                                                user,
-                                                comment,
-                                                ""
-                                        );
-                                    }
+                } else if ("gift".equals(type)) {
+                    eventSpeech(
+                            "gift",
+                            username,
+                            "",
+                            content
+                    );
 
-                                } catch (Exception e) {
-                                    Log.e(TAG, "Error membaca komentar", e);
-                                }
-                            })
+                } else if ("join".equals(type)) {
+                    eventSpeech(
+                            "join",
+                            username,
+                            "",
+                            ""
+                    );
 
-                            .onGift((client, event) -> {
-                                try {
-                                    String user =
-                                            event.getUser() != null
-                                                    ? event.getUser().getProfileName()
-                                                    : "Penonton";
-
-                                    String gift =
-                                            event.getGift() != null
-                                                    && event.getGift().getName() != null
-                                                    ? event.getGift().getName()
-                                                    : "";
-
-                                    if (!gift.trim().isEmpty()) {
-                                        eventSpeech(
-                                                "gift",
-                                                user,
-                                                "",
-                                                gift
-                                        );
-                                    } else {
-                                        Log.w(
-                                                TAG,
-                                                "Nama gift tidak tersedia"
-                                        );
-                                    }
-
-                                } catch (Exception e) {
-                                    Log.e(TAG, "Error membaca gift", e);
-                                }
-                            })
-
-                            .onJoin((client, event) -> {
-                                try {
-                                    String user =
-                                            event.getUser() != null
-                                                    ? event.getUser().getProfileName()
-                                                    : "Penonton";
-
-                                    eventSpeech("join", user, "", "");
-
-                                } catch (Exception e) {
-                                    Log.e(TAG, "Error membaca join", e);
-                                }
-                            })
-
-                            .onFollow((client, event) -> {
-                                try {
-                                    String user =
-                                            event.getUser() != null
-                                                    ? event.getUser().getProfileName()
-                                                    : "Penonton";
-
-                                    eventSpeech("follow", user, "", "");
-
-                                } catch (Exception e) {
-                                    Log.e(TAG, "Error membaca follow", e);
-                                }
-                            })
-
-                            .onError((client, event) -> {
-                                String message =
-                                        event.getException() != null
-                                                ? event.getException().toString()
-                                                : "Kesalahan koneksi";
-
-                                Log.e(
-                                        TAG,
-                                        "TikTok connection error: " + message,
-                                        event.getException()
-                                );
-
-                                handler.post(() -> {
-                                    if (destroyed) return;
-
-                                    sendStatus(
-                                            "Koneksi bermasalah: " + message
-                                    );
-
-                                    updateNotification(
-                                            "Koneksi bermasalah"
-                                    );
-                                });
-                            })
-
-                            .onDisconnected((client, event) ->
-                                    handler.post(() -> {
-                                        if (destroyed) return;
-
-                                        sendStatus("Koneksi LIVE terputus");
-                                        updateNotification(
-                                                "Koneksi LIVE terputus"
-                                        );
-
-                                        Log.w(TAG, "TikTok terputus");
-                                    })
-                            )
-
-                            .buildAndConnect();
-
-                    if (!destroyed) {
-                        liveClient = newClient;
-                        Log.i(TAG, "Proses koneksi dijalankan");
-                    } else if (newClient != null) {
-                        newClient.disconnect();
-                    }
-
-                } catch (Exception e) {
-                    Log.e(TAG, "Gagal menghubungkan TikTok", e);
-
-                    String message = e.getMessage();
-
-                    handler.post(() -> {
-                        if (destroyed) return;
-
-                        sendStatus(
-                                "Gagal terhubung: "
-                                        + (message == null
-                                        ? e.getClass().getSimpleName()
-                                        : message)
-                        );
-
-                        updateNotification("Gagal terhubung");
-                    });
+                } else if ("follow".equals(type)) {
+                    eventSpeech(
+                            "follow",
+                            username,
+                            "",
+                            ""
+                    );
                 }
-            });
+            }
+        });
+
+        try {
+            serverClient.connect(SERVER_URL, username);
+
+            sendStatus("Meminta koneksi TikTok LIVE @" + username);
 
         } catch (Exception e) {
-            Log.e(TAG, "Gagal menjalankan proses koneksi", e);
-            sendStatus("Gagal memulai koneksi: " + e.getMessage());
+            Log.e(TAG, "Gagal menghubungkan server", e);
+            sendStatus("Gagal menghubungkan server: " + e.getMessage());
         }
     }
 
@@ -446,9 +334,7 @@ public class LiveReaderService extends Service {
             int index = TtsConfig.index(key);
 
             if (index >= 0 && index < TtsConfig.TITLES.length) {
-                sendStatus(
-                        TtsConfig.TITLES[index] + ": " + user
-                );
+                sendStatus(TtsConfig.TITLES[index] + ": " + user);
             }
 
         } catch (Exception e) {
@@ -487,19 +373,11 @@ public class LiveReaderService extends Service {
         sendStatus("Memproses suara: " + job.text);
 
         try {
-            arboEngine.speak(
-                    job.text,
-                    speed,
-                    volume
-            );
+            arboEngine.speak(job.text, speed, volume);
 
         } catch (Exception e) {
             Log.e(TAG, "TTS playback error", e);
-
-            sendStatus(
-                    "Gagal memutar suara: " + e.getMessage()
-            );
-
+            sendStatus("Gagal memutar suara: " + e.getMessage());
             updateNotification("Gagal memutar suara");
             finishJob();
         }
@@ -524,25 +402,17 @@ public class LiveReaderService extends Service {
     }
 
     private void disconnect() {
-        try {
-            connectionExecutor.execute(this::disconnectNow);
-        } catch (Exception e) {
-            Log.e(TAG, "Gagal menjadwalkan disconnect", e);
-        }
-    }
-
-    private void disconnectNow() {
-        try {
-            LiveClient client = liveClient;
-            liveClient = null;
-
-            if (client != null) {
-                client.disconnect();
+        if (serverClient != null) {
+            try {
+                serverClient.disconnect();
+            } catch (Exception e) {
+                Log.e(TAG, "Disconnect error", e);
             }
 
-        } catch (Exception e) {
-            Log.e(TAG, "Disconnect error", e);
+            serverClient = null;
         }
+
+        currentUsername = "";
 
         queue.clear();
 
@@ -592,9 +462,7 @@ public class LiveReaderService extends Service {
         return builder
                 .setContentTitle("PIW TTS")
                 .setContentText(text)
-                .setSmallIcon(
-                        android.R.drawable.ic_btn_speak_now
-                )
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setOngoing(true)
                 .build();
     }
@@ -619,15 +487,14 @@ public class LiveReaderService extends Service {
 
         handler.removeCallbacksAndMessages(null);
 
-        try {
-            LiveClient client = liveClient;
-            liveClient = null;
-
-            if (client != null) {
-                client.disconnect();
+        if (serverClient != null) {
+            try {
+                serverClient.disconnect();
+            } catch (Exception e) {
+                Log.e(TAG, "Error saat service dihentikan", e);
             }
-        } catch (Exception e) {
-            Log.e(TAG, "Error saat service dihentikan", e);
+
+            serverClient = null;
         }
 
         queue.clear();
@@ -636,8 +503,6 @@ public class LiveReaderService extends Service {
             arboEngine.release();
             arboEngine = null;
         }
-
-        connectionExecutor.shutdownNow();
 
         stopForeground(true);
 
