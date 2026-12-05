@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="ort/ort.all.min.js"></script>
+</head>
+<body>
+<script type="module">
+import { textToParadeeTokens } from "./g2p.js";
+import { encodeWav } from "./wav.js";
+import { SPEAKERS, applyAcousticDsp, peakNormalize } from "./dsp.js";
+
+let session = null;
+let config = null;
+let ready = false;
+
+ort.env.wasm.wasmPaths = "ort/";
+ort.env.wasm.numThreads = 1;
+
+async function initialize() {
+  try {
+    const response = await fetch("models/vocab.json");
+    if (!response.ok) throw new Error("Vocab tidak ditemukan");
+    config = await response.json();
+
+    session = await ort.InferenceSession.create(
+      "models/arbo_paradee_8m.onnx",
+      {
+        executionProviders: ["wasm"],
+        graphOptimizationLevel: "all"
+      }
+    );
+
+    ready = true;
+    AndroidTTS.onReady();
+  } catch (error) {
+    AndroidTTS.onError(error.message);
+  }
+}
+
+async function speak(text, gender, speed, volume) {
+  try {
+    if (!ready) throw new Error("Mesin belum siap");
+    if (!text || !text.trim()) throw new Error("Teks kosong");
+
+    const voiceKey = gender === "female" ? "arba" : "arbo";
+    const speaker = SPEAKERS[voiceKey] || SPEAKERS.arbo;
+
+    const result = textToParadeeTokens(text, config, "id");
+    const ids = result.inputIds;
+
+    if (!ids || !ids.length) throw new Error("Teks tidak valid");
+
+    const feeds = {
+      input_ids: new ort.Tensor("int64", ids, [1, ids.length]),
+      speed: new ort.Tensor("float32", [Number(speed) || 1], [1])
+    };
+
+    const output = await session.run(feeds);
+    let audio = await applyAcousticDsp(
+      output.waveform.data,
+      24000,
+      speaker.dsp
+    );
+
+    audio = peakNormalize(audio, 0.95);
+
+    const wav = encodeWav(audio, 24000);
+    const buffer = await wav.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+
+    AndroidTTS.onAudio(btoa(binary), Number(volume) || 1);
+  } catch (error) {
+    AndroidTTS.onError(error.message);
+  }
+}
+
+window.ArboTTS = {
+  speak,
+  isReady: () => ready
+};
+
+initialize();
+</script>
+</body>
+</html>
