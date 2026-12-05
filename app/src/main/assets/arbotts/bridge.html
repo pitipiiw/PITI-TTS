@@ -2,7 +2,6 @@
 <html>
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
 <script src="ort/ort.all.min.js"></script>
 </head>
 <body>
@@ -12,77 +11,96 @@ import { encodeWav } from "./wav.js";
 import { SPEAKERS, applyAcousticDsp, peakNormalize } from "./dsp.js";
 
 let session = null;
-let config = null;
+let modelConfig = null;
 let ready = false;
 
 ort.env.wasm.wasmPaths = "ort/";
 ort.env.wasm.numThreads = 1;
+ort.env.wasm.simd = true;
 
 async function initialize() {
   try {
-    const response = await fetch("models/vocab.json");
-    if (!response.ok) throw new Error("Vocab tidak ditemukan");
-    config = await response.json();
+    const configResponse = await fetch("models/vocab.json");
+    if (!configResponse.ok) throw new Error("Gagal memuat konfigurasi suara");
 
-    session = await ort.InferenceSession.create(
-      "models/arbo_paradee_8m.onnx",
-      {
-        executionProviders: ["wasm"],
-        graphOptimizationLevel: "all"
-      }
-    );
+    modelConfig = await configResponse.json();
+
+    const modelResponse = await fetch("models/arbo_paradee_8m.onnx");
+    if (!modelResponse.ok) throw new Error("Gagal memuat model ArboTTS");
+
+    const modelBuffer = await modelResponse.arrayBuffer();
+
+    session = await ort.InferenceSession.create(modelBuffer, {
+      executionProviders: ["wasm"],
+      graphOptimizationLevel: "all"
+    });
 
     ready = true;
     AndroidTTS.onReady();
   } catch (error) {
-    AndroidTTS.onError(error.message);
+    AndroidTTS.onError(String(error.message || error));
   }
 }
 
 async function speak(text, gender, speed, volume) {
   try {
-    if (!ready) throw new Error("Mesin belum siap");
+    if (!ready) throw new Error("ArboTTS belum siap");
     if (!text || !text.trim()) throw new Error("Teks kosong");
 
-    const voiceKey = gender === "female" ? "arba" : "arbo";
-    const speaker = SPEAKERS[voiceKey] || SPEAKERS.arbo;
+    const speakerKey = gender === "female" ? "arba" : "arbo";
+    const speaker = SPEAKERS[speakerKey] || SPEAKERS.arbo;
 
-    const result = textToParadeeTokens(text, config, "id");
-    const ids = result.inputIds;
+    const converted = textToParadeeTokens(text, modelConfig, "id");
 
-    if (!ids || !ids.length) throw new Error("Teks tidak valid");
+    if (!converted.tokens || converted.tokens.length === 0) {
+      throw new Error("Tidak ada teks yang bisa disuarakan");
+    }
+
+    const inputIds = converted.inputIds;
 
     const feeds = {
-      input_ids: new ort.Tensor("int64", ids, [1, ids.length]),
-      speed: new ort.Tensor("float32", [Number(speed) || 1], [1])
+      input_ids: new ort.Tensor(
+        "int64",
+        inputIds,
+        [1, inputIds.length]
+      ),
+      speed: new ort.Tensor(
+        "float32",
+        new Float32Array([Number(speed) || 1]),
+        [1]
+      )
     };
 
-    const output = await session.run(feeds);
+    const results = await session.run(feeds);
+
     let audio = await applyAcousticDsp(
-      output.waveform.data,
+      results.waveform.data,
       24000,
       speaker.dsp
     );
 
     audio = peakNormalize(audio, 0.95);
 
-    const wav = encodeWav(audio, 24000);
-    const buffer = await wav.arrayBuffer();
+    const wavBlob = encodeWav(audio, 24000);
+    const buffer = await wavBlob.arrayBuffer();
     const bytes = new Uint8Array(buffer);
 
     let binary = "";
     for (let i = 0; i < bytes.length; i += 8192) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      binary += String.fromCharCode(
+        ...bytes.subarray(i, i + 8192)
+      );
     }
 
     AndroidTTS.onAudio(btoa(binary), Number(volume) || 1);
+
   } catch (error) {
-    AndroidTTS.onError(error.message);
+    AndroidTTS.onError(String(error.message || error));
   }
 }
 
 window.ArboTTS = {
-  speak,
+  speak: speak,
   isReady: () => ready
 };
 
