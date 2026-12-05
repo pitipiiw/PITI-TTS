@@ -3,7 +3,7 @@ name: PIWTTS
 on:
   workflow_dispatch:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
 
 permissions:
   contents: read
@@ -27,11 +27,37 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Install Android SDK components
+      - name: Install Android SDK
         run: |
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
           yes | "$SDKMANAGER" --licenses
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Download ArboTTS Web Engine
+        run: |
+          mkdir -p app/src/main/assets/arbotts/models
+
+          BASE="https://raw.githubusercontent.com/ARBO-TEAM/arbotts-demo/main"
+
+          for FILE in app.js g2p.js dsp.js en_dict.js wav.js; do
+            curl -fL "$BASE/$FILE" \
+              -o "app/src/main/assets/arbotts/$FILE"
+          done
+
+          curl -fL "$BASE/index.html" \
+            -o app/src/main/assets/arbotts/index.html
+
+          curl -fL "$BASE/styles.css" \
+            -o app/src/main/assets/arbotts/styles.css
+
+          curl -fL "$BASE/ui.js" \
+            -o app/src/main/assets/arbotts/ui.js
+
+          curl -fL "$BASE/models/arbo_paradee_8m.onnx" \
+            -o app/src/main/assets/arbotts/models/arbo_paradee_8m.onnx
+
+          curl -fL "$BASE/models/vocab.json" \
+            -o app/src/main/assets/arbotts/models/vocab.json
 
       - name: Build APK
         run: gradle --no-daemon assembleDebug
