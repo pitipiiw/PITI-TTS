@@ -8,7 +8,7 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
 import io.github.jwdeveloper.tiktok.client.TikTokLive;
-import io.github.jwdeveloper.tiktok.client.LiveClient;
+import io.github.jwdeveloper.tiktok.api.live.LiveClient;
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
@@ -92,10 +92,20 @@ public class LiveReaderService extends Service implements TextToSpeech.OnInitLis
         speaking=true;
         TtsConfig.gender(this,job.key);
         tts.setSpeechRate(TtsConfig.rate(this,job.key));
-        HashMap<String,String> params=new HashMap<>();
-        params.put(TextToSpeech.Engine.KEY_PARAM_VOLUME,String.valueOf(TtsConfig.volume(this,job.key)));
-        String id="piw-"+System.nanoTime();
-        tts.speak(job.text,TextToSpeech.QUEUE_FLUSH,params,id);
+        Bundle params = new Bundle();
+params.putFloat(
+    TextToSpeech.Engine.KEY_PARAM_VOLUME,
+    TtsConfig.volume(this, job.key)
+);
+
+String id = "piw-" + System.nanoTime();
+
+tts.speak(
+    job.text,
+    TextToSpeech.QUEUE_FLUSH,
+    params,
+    id
+);
         // Queue is intentionally serialized; next job waits for utterance callback and per-feature delay.
         currentJob=job;
     }
