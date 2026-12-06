@@ -13,7 +13,7 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity
-            android:name="com.piw.tts.MainActivity"
+            android:name="com.piw.ttslive.MainActivity"
             android:exported="true">
 
             <intent-filter>
