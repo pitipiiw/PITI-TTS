@@ -13,21 +13,23 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.piw.tts.MainActivity"
             android:exported="true">
+
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+
         </activity>
 
         <service
-            android:name=".LiveReaderService"
+            android:name="com.piw.ttslive.LiveReaderService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback"/>
 
         <service
-            android:name=".FloatingService"
+            android:name="com.piw.ttslive.FloatingService"
             android:exported="false"/>
 
     </application>
