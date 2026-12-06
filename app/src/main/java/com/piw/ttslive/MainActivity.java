@@ -9,14 +9,32 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.*;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 public class MainActivity extends Activity {
+
     private EditText username;
     private TextView status;
     private LinearLayout root;
+
+    private final String[][] gifts = {
+        {"Rose","1","https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/eba3a9bb85c33e017f3648eaf88d7189~tplv-obj.webp"},
+        {"TikTok","1","https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/802a21ae29f9fae5abe3693de9f874bd~tplv-obj.webp"},
+        {"GG","1","https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/3f02fa9594bd1495ff4e8aa5ae265eef~tplv-obj.webp"},
+        {"Ice Cream Cone","1","https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/968820bc85e274713c795a6aef3f7c67~tplv-obj.webp"},
+        {"Finger Heart","5","https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/a4c4dc437fd3a6632aba149769491f49.png~tplv-obj.webp"},
+        {"Perfume","20","https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/20b8f61246c7b6032777bb81bf4ee055~tplv-obj.webp"},
+        {"Doughnut","30","https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/4e7ad6bdf0a1d860c538f38026d4e812~tplv-obj.webp"},
+        {"Paper Crane","99","https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/0f158a08f7886189cdabf496e8a07c21~tplv-obj.webp"},
+        {"Confetti","100","https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/cb4e11b3834e149f08e1cdcc93870b26~tplv-obj.webp"},
+        {"Sunglasses","199","https://p16-webcast.tiktokcdn.com/img/maliva/webcast-va/08af67ab13a8053269bf539fd27f3873.png~tplv-obj.webp"}
+    };
 
     @Override
     public void onCreate(Bundle b) {
@@ -25,11 +43,11 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.rgb(13,20,17));
         getWindow().setNavigationBarColor(Color.rgb(13,20,17));
 
-        if(Build.VERSION.SDK_INT >= 33 &&
-           checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-           != PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(
-                new String[]{Manifest.permission.POST_NOTIFICATIONS}, 7
+                new String[]{Manifest.permission.POST_NOTIFICATIONS},7
             );
         }
 
@@ -82,13 +100,43 @@ public class MainActivity extends Activity {
 
         sectionTitle("PENGATURAN TTS PER FITUR");
 
-        for(int i=0;i<TtsConfig.KEYS.length;i++) {
+        for (int i=0;i<TtsConfig.KEYS.length;i++) {
             addFeature(
                 TtsConfig.KEYS[i],
-                TtsConfig.TITLES[i],
-                TtsConfig.DEFAULTS[i]
+                TtsConfig.TITLES[i]
             );
         }
+
+        sectionTitle("FILTER KATA");
+
+        Switch filter = new Switch(this);
+        filter.setText("Aktifkan filter kata kasar");
+        filter.setTextColor(Color.WHITE);
+        filter.setChecked(TtsConfig.filterEnabled(this));
+        filter.setOnCheckedChangeListener((v,on) ->
+            TtsConfig.filterEnabled(this,on)
+        );
+        root.addView(filter,lp());
+
+        EditText blocked = new EditText(this);
+        blocked.setHint("Kata yang diblokir, pisahkan dengan koma");
+        blocked.setTextColor(Color.WHITE);
+        blocked.setHintTextColor(0xFF87978D);
+        blocked.setMinLines(2);
+        blocked.setText(TtsConfig.blockedWords(this));
+        blocked.setBackgroundColor(0xFF24332B);
+        root.addView(blocked,lp());
+
+        Button saveFilter = button("SIMPAN FILTER");
+        saveFilter.setOnClickListener(v -> {
+            TtsConfig.blockedWords(
+                this,blocked.getText().toString()
+            );
+            Toast.makeText(
+                this,"Filter disimpan",Toast.LENGTH_SHORT
+            ).show();
+        });
+        root.addView(saveFilter,buttonLp());
 
         sectionTitle("FLOATING BUTTON");
 
@@ -100,15 +148,13 @@ public class MainActivity extends Activity {
 
         Button overlay = button("AKTIFKAN IZIN FLOATING BUTTON");
         overlay.setOnClickListener(v -> {
-            if(Build.VERSION.SDK_INT >= 23 &&
-               !Settings.canDrawOverlays(this)) {
-
+            if (Build.VERSION.SDK_INT >= 23 &&
+                !Settings.canDrawOverlays(this)) {
                 Intent i = new Intent(
                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:"+getPackageName())
                 );
                 startActivity(i);
-
             } else {
                 startService(new Intent(this,FloatingService.class));
                 Toast.makeText(
@@ -125,18 +171,15 @@ public class MainActivity extends Activity {
         root.addView(floatingStop,buttonLp());
 
         TextView foot = label(
-            "Catatan: suara TTS keluar dari audio HP. Apakah penonton LIVE mendengarnya bergantung pada jalur mikrofon/audio TikTok dan harus diuji dari akun penonton lain.",
+            "Suara TTS keluar dari audio HP. Suara yang terdengar oleh penonton bergantung pada jalur audio TikTok.",
             12,0xFFB8C8BE
         );
         foot.setPadding(0,dp(20),0,0);
         root.addView(foot,lp());
     }
 
-    private void addFeature(
-        String key,
-        String title,
-        String defaultText
-    ) {
+    private void addFeature(String key,String title) {
+
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(14),dp(12),dp(14),dp(14));
@@ -146,57 +189,39 @@ public class MainActivity extends Activity {
         cp.topMargin = dp(12);
         root.addView(card,cp);
 
-        TextView h = label(title,19,0xFF55D99C);
-        card.addView(h,lp());
+        card.addView(label(title,19,0xFF55D99C),lp());
 
         Switch toggle = new Switch(this);
         toggle.setText("Fitur ON/OFF");
         toggle.setTextColor(Color.WHITE);
         toggle.setChecked(TtsConfig.enabled(this,key));
-        toggle.setOnCheckedChangeListener((b,on) ->
+        toggle.setOnCheckedChangeListener((v,on) ->
             TtsConfig.enabled(this,key,on)
         );
         card.addView(toggle,lp());
 
-        boolean isComment = key.equals("comment");
-        boolean isGift = key.equals("gift");
+        TextView templateLabel = label(
+            "Template ucapan (boleh dikosongkan)",
+            12,0xFFB8C8BE
+        );
+        templateLabel.setPadding(0,dp(10),0,dp(4));
+        card.addView(templateLabel,lp());
 
-        EditText template = null;
+        EditText template = new EditText(this);
+        template.setText(TtsConfig.template(this,key));
+        template.setHint("Tulis ucapan sesuai keinginan...");
+        template.setTextColor(Color.WHITE);
+        template.setHintTextColor(0xFF87978D);
+        template.setMinLines(2);
+        template.setGravity(Gravity.TOP);
+        template.setPadding(dp(10),dp(8),dp(10),dp(8));
+        template.setBackgroundColor(0xFF26382E);
+        card.addView(template,lp());
 
-        if(!isComment) {
-            TextView hint = label(
-                "Template ucapan (bisa diedit)",
-                12,0xFFB8C8BE
-            );
-
-            LinearLayout.LayoutParams hp = lp();
-            hp.topMargin = dp(8);
-            card.addView(hint,hp);
-
-            template = new EditText(this);
-            template.setText(TtsConfig.template(this,key));
-            template.setTextColor(Color.WHITE);
-            template.setHintTextColor(0xFF87978D);
-            template.setMinLines(2);
-            template.setGravity(Gravity.TOP);
-            template.setPadding(dp(10),dp(8),dp(10),dp(8));
-            template.setBackgroundColor(0xFF26382E);
-            card.addView(template,lp());
-
-            TextView vars = label(
-                "Variabel: {username}  {comment}  {gift}",
-                11,0xFF91A99A
-            );
-            card.addView(vars,lp());
-
-        } else {
-            TextView chatInfo = label(
-                "Format otomatis: (username) (comment)\nTidak ada template atau tambahan kata.",
-                13,0xFFB8C8BE
-            );
-            chatInfo.setPadding(0,dp(10),0,dp(8));
-            card.addView(chatInfo,lp());
-        }
+        card.addView(label(
+            "Variabel: {username}  {comment}  {gift}",
+            11,0xFF91A99A
+        ),lp());
 
         TextView voiceLabel = label("Suara",13,Color.WHITE);
         voiceLabel.setPadding(0,dp(8),0,0);
@@ -208,100 +233,72 @@ public class MainActivity extends Activity {
             android.R.layout.simple_spinner_dropdown_item,
             new String[]{"Wanita","Pria"}
         ));
-
         gender.setSelection(
             TtsConfig.gender(this,key).equals("Pria") ? 1 : 0
         );
         card.addView(gender,lp());
 
-        addSeek(
-            card,
-            "Kecepatan",
-            0.5f,
-            2.0f,
+        addSeek(card,"Kecepatan",0.5f,2.0f,
             TtsConfig.rate(this,key),
-            v -> TtsConfig.rate(this,key,v)
-        );
+            v -> TtsConfig.rate(this,key,v));
 
-        addSeek(
-            card,
-            "Volume",
-            0f,
-            1f,
+        addSeek(card,"Volume",0f,1f,
             TtsConfig.volume(this,key),
-            v -> TtsConfig.volume(this,key,v)
-        );
+            v -> TtsConfig.volume(this,key,v));
 
         addDelay(card,key);
 
-        if(isGift) {
-            addGiftTest(
-                card,
-                template,
-                gender
-            );
-
+        if (key.equals("gift")) {
+            addGiftTest(card,template,gender);
         } else {
-            Button preview = button(
-                "PREVIEW TTS "+title.toUpperCase()
-            );
-
-            EditText finalTemplate = template;
+            Button preview = button("PREVIEW TTS "+title.toUpperCase());
 
             preview.setOnClickListener(v -> {
+                String text = template.getText().toString();
+
+                if (text.trim().isEmpty()) {
+                    Toast.makeText(
+                        this,"Isi template terlebih dahulu",
+                        Toast.LENGTH_SHORT
+                    ).show();
+                    return;
+                }
+
+                TtsConfig.template(this,key,text);
                 TtsConfig.gender(
                     this,key,gender.getSelectedItem().toString()
                 );
 
                 String demo;
 
-                if(isComment) {
-                    demo = "Piti Piw Halo, ini tes komentar";
-                } else {
-                    String text = finalTemplate.getText().toString();
-                    TtsConfig.template(this,key,text);
-
+                if (key.equals("comment")) {
                     demo = TtsConfig.render(
-                        text,
-                        "Piti Piw",
-                        "Halo, ini tes komentar",
-                        "Rose"
+                        text,"Piti Piw","Halo, ini tes komentar",""
+                    );
+                } else {
+                    demo = TtsConfig.render(
+                        text,"Piti Piw","",""
                     );
                 }
 
-                Intent test = new Intent(
-                    this,LiveReaderService.class
-                );
-                test.setAction(LiveReaderService.ACTION_PREVIEW);
-                test.putExtra("feature",key);
-                test.putExtra("text",demo);
-
-                startService(test);
+                playPreview(key,demo);
             });
 
             card.addView(preview,buttonLp());
         }
 
-        Button save = button(
-            "SIMPAN PENGATURAN "+title.toUpperCase()
-        );
-
-        EditText finalTemplate = template;
+        Button save = button("SIMPAN PENGATURAN "+title.toUpperCase());
 
         save.setOnClickListener(v -> {
+            TtsConfig.template(
+                this,key,template.getText().toString()
+            );
             TtsConfig.gender(
                 this,key,gender.getSelectedItem().toString()
             );
 
-            if(!isComment && finalTemplate != null) {
-                TtsConfig.template(
-                    this,key,finalTemplate.getText().toString()
-                );
-            }
-
             Toast.makeText(
-                this,
-                "Pengaturan "+title+" disimpan",
+                this,"Pengaturan "+title+" disimpan",
                 Toast.LENGTH_SHORT
             ).show();
         });
@@ -314,37 +311,84 @@ public class MainActivity extends Activity {
         EditText template,
         Spinner gender
     ) {
-        TextView giftLabel = label(
-            "Pilih gift untuk simulasi",
-            13,0xFFB8C8BE
+        TextView heading = label(
+            "PILIH GIFT UNTUK TES",
+            14,0xFF55D99C
         );
-        giftLabel.setPadding(0,dp(10),0,dp(4));
-        card.addView(giftLabel,lp());
+        heading.setPadding(0,dp(12),0,dp(8));
+        card.addView(heading,lp());
 
-        String[] gifts = {
-            "Rose",
-            "TikTok",
-            "Finger Heart",
-            "GG",
-            "Doughnut",
-            "Perfume",
-            "Sunglasses",
-            "Cap",
-            "Love You",
-            "Heart Me",
-            "Confetti",
-            "Lion",
-            "Galaxy",
-            "Money Gun"
-        };
+        TextView selectedInfo = label(
+            "Gift dipilih: Rose",
+            14,Color.WHITE
+        );
+        selectedInfo.setPadding(0,dp(8),0,dp(8));
+        card.addView(selectedInfo,lp());
 
-        Spinner giftSpinner = new Spinner(this);
-        giftSpinner.setAdapter(new ArrayAdapter<>(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            gifts
-        ));
-        card.addView(giftSpinner,lp());
+        final String[] selectedGift = {"Rose"};
+
+        android.widget.GridLayout grid =
+            new android.widget.GridLayout(this);
+        grid.setColumnCount(3);
+
+        for (int i=0;i<gifts.length;i++) {
+
+            final String giftName = gifts[i][0];
+
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(5),dp(8),dp(5),dp(8));
+            item.setBackgroundColor(0xFF26382E);
+
+            android.widget.GridLayout.LayoutParams gp =
+                new android.widget.GridLayout.LayoutParams();
+
+            gp.width = 0;
+            gp.height = dp(125);
+            gp.columnSpec =
+                android.widget.GridLayout.spec(i%3,1f);
+            gp.rowSpec =
+                android.widget.GridLayout.spec(i/3);
+            gp.setMargins(dp(3),dp(3),dp(3),dp(3));
+
+            grid.addView(item,gp);
+
+            ImageView icon = new ImageView(this);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+
+            LinearLayout.LayoutParams ip =
+                new LinearLayout.LayoutParams(dp(55),dp(55));
+
+            item.addView(icon,ip);
+
+            loadGiftIcon(icon,gifts[i][2]);
+
+            TextView name = label(giftName,12,Color.WHITE);
+            name.setGravity(Gravity.CENTER);
+            item.addView(name,lp());
+
+            TextView price = label(
+                gifts[i][1]+" koin",
+                11,0xFFFFD38A
+            );
+            price.setGravity(Gravity.CENTER);
+            item.addView(price,lp());
+
+            item.setOnClickListener(v -> {
+                selectedGift[0] = giftName;
+                selectedInfo.setText(
+                    "Gift dipilih: "+giftName
+                );
+
+                Toast.makeText(
+                    this,giftName+" dipilih",
+                    Toast.LENGTH_SHORT
+                ).show();
+            });
+        }
+
+        card.addView(grid,lp());
 
         EditText sender = new EditText(this);
         sender.setSingleLine(true);
@@ -352,64 +396,99 @@ public class MainActivity extends Activity {
         sender.setHint("Nama pengirim gift");
         sender.setTextColor(Color.WHITE);
         sender.setHintTextColor(0xFF87978D);
-        sender.setPadding(dp(10),dp(8),dp(10),dp(8));
         sender.setBackgroundColor(0xFF26382E);
+        card.addView(sender,buttonLp());
 
-        LinearLayout.LayoutParams senderLp = lp();
-        senderLp.topMargin = dp(8);
-        card.addView(sender,senderLp);
+        Button test = button("TES GIFT TANPA KOIN");
 
-        Button preview = button("TES GIFT");
+        test.setOnClickListener(v -> {
 
-        preview.setOnClickListener(v -> {
             String user = sender.getText().toString().trim();
+            String text = template.getText().toString();
 
-            if(user.isEmpty()) {
-                sender.setError("Masukkan nama pengirim");
+            if (user.isEmpty()) {
+                sender.setError("Isi nama pengirim");
                 return;
             }
 
-            String gift = giftSpinner.getSelectedItem().toString();
-            String text = template.getText().toString();
-
-            TtsConfig.template(this,"gift",text);
-            TtsConfig.gender(
-                this,"gift",gender.getSelectedItem().toString()
-            );
-
-            String demo = TtsConfig.render(
-                text,
-                user,
-                "",
-                gift
-            );
-
-            if(demo == null || demo.trim().isEmpty()) {
+            if (text.trim().isEmpty()) {
                 Toast.makeText(
-                    this,
-                    "Template Gift masih kosong",
+                    this,"Isi template Gift terlebih dahulu",
                     Toast.LENGTH_SHORT
                 ).show();
                 return;
             }
 
-            Intent test = new Intent(
-                this,LiveReaderService.class
+            TtsConfig.template(this,"gift",text);
+            TtsConfig.gender(
+                this,"gift",
+                gender.getSelectedItem().toString()
             );
-            test.setAction(LiveReaderService.ACTION_PREVIEW);
-            test.putExtra("feature","gift");
-            test.putExtra("text",demo);
 
-            startService(test);
+            String demo = TtsConfig.render(
+                text,user,"",selectedGift[0]
+            );
+
+            playPreview("gift",demo);
 
             Toast.makeText(
-                this,
-                "Tes Gift: "+gift,
+                this,"Tes "+selectedGift[0],
                 Toast.LENGTH_SHORT
             ).show();
         });
 
-        card.addView(preview,buttonLp());
+        card.addView(test,buttonLp());
+    }
+
+    private void loadGiftIcon(ImageView image,String imageUrl) {
+
+        new android.os.AsyncTask<Void,Void,Bitmap>() {
+
+            protected Bitmap doInBackground(Void... v) {
+                try {
+                    URL url = new URL(imageUrl);
+                    HttpURLConnection connection =
+                        (HttpURLConnection)url.openConnection();
+
+                    connection.setConnectTimeout(10000);
+                    connection.setReadTimeout(10000);
+                    connection.setDoInput(true);
+                    connection.connect();
+
+                    Bitmap bitmap = BitmapFactory.decodeStream(
+                        connection.getInputStream()
+                    );
+
+                    connection.disconnect();
+                    return bitmap;
+
+                } catch(Exception e) {
+                    return null;
+                }
+            }
+
+            protected void onPostExecute(Bitmap bitmap) {
+                if (bitmap != null) {
+                    image.setImageBitmap(bitmap);
+                } else {
+                    image.setImageResource(
+                        android.R.drawable.ic_menu_gallery
+                    );
+                }
+            }
+
+        }.execute();
+    }
+
+    private void playPreview(String key,String text) {
+        if (text == null || text.trim().isEmpty()) return;
+
+        Intent test = new Intent(this,LiveReaderService.class);
+        test.setAction(LiveReaderService.ACTION_PREVIEW);
+        test.putExtra("feature",key);
+        test.putExtra("text",text);
+
+        startService(test);
     }
 
     private interface FloatSave {
@@ -450,7 +529,7 @@ public class MainActivity extends Activity {
                         )
                     );
 
-                    if(user) save.save(val);
+                    if (user) save.save(val);
                 }
 
                 public void onStartTrackingTouch(SeekBar b){}
@@ -478,11 +557,9 @@ public class MainActivity extends Activity {
                 public void onProgressChanged(
                     SeekBar b,int p,boolean u
                 ) {
-                    t.setText(
-                        "Jeda antarbacaan: "+p+" ms"
-                    );
+                    t.setText("Jeda antarbacaan: "+p+" ms");
 
-                    if(u) {
+                    if (u) {
                         TtsConfig.delay(
                             MainActivity.this,key,p
                         );
@@ -499,7 +576,7 @@ public class MainActivity extends Activity {
         String n = username.getText().toString()
             .trim().replace("@","");
 
-        if(n.isEmpty()) {
+        if (n.isEmpty()) {
             username.setError("Masukkan username TikTok");
             return;
         }
@@ -508,13 +585,11 @@ public class MainActivity extends Activity {
             .putString("username",n)
             .apply();
 
-        Intent i = new Intent(
-            this,LiveReaderService.class
-        );
+        Intent i = new Intent(this,LiveReaderService.class);
         i.setAction(LiveReaderService.ACTION_START);
         i.putExtra("username",n);
 
-        if(Build.VERSION.SDK_INT >= 26) {
+        if (Build.VERSION.SDK_INT >= 26) {
             startForegroundService(i);
         } else {
             startService(i);
